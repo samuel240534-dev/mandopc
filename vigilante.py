@@ -183,10 +183,10 @@ def main():
     activar_privilegios()
     anotar("vigilante arrancado")
     hijo, sesion_hijo = None, None
-    proxima_busqueda = time.time() + 20       # al poco de encender, y luego cada 30 minutos
+    proxima_busqueda = time.time() + 20       # al poco de encender, y luego cada 5 minutos
     while True:
         if time.time() >= proxima_busqueda:
-            proxima_busqueda = time.time() + 30 * 60
+            proxima_busqueda = time.time() + 5 * 60
             cambiados = buscar_actualizacion()
             if "vigilante.py" in cambiados:
                 if hijo:
