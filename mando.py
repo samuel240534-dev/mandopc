@@ -629,7 +629,7 @@ if EN_WINDOWS:
         gdiplus.GdipSaveImageToFile.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p)
         gdiplus.GdipDisposeImage.argtypes = (ctypes.c_void_p,)
         _CLSID_JPEG = _guid("557cf401-1a04-11d3-9a73-0000f81ef32e")
-        _CALIDAD = _guid("1d5be4b5-fa4a-452d-9cdc-5db35105e7eb")
+        _CALIDAD = _guid("1d5be4b5-fa4a-452d-9cdd-5db35105e7eb")
         _TEMP = os.path.join(tempfile.gettempdir(), "mandopc_%d.jpg" % os.getpid())
     except Exception:
         _jpeg_ok = False
@@ -904,6 +904,8 @@ class Manejador(BaseHTTPRequestHandler):
         ruta = urlparse(self.path).path
         if ruta == "/ws":
             return self._websocket()
+        if ruta == "/video":
+            return self._video()
         if ruta in ("/", "/index.html"):
             self._responder(200, PAGINA, "text/html")
         else:
@@ -935,6 +937,113 @@ class Manejador(BaseHTTPRequestHandler):
         cab = bytes([0x81, n]) if n < 126 else bytes([0x81, 126]) + struct.pack(">H", n)
         self.wfile.write(cab + datos)
         self.wfile.flush()
+
+    # ---- Imagen en directo: el PC manda la pantalla seguida por un WebSocket ----
+    # Mientras el movil ensena una imagen, el PC ya esta preparando la siguiente
+    # (hasta 2 en camino) y solo manda imagen nueva si la pantalla ha cambiado.
+    def _ws_abrir(self):
+        llave = self.headers.get("Sec-WebSocket-Key")
+        if not llave or "websocket" not in self.headers.get("Upgrade", "").lower():
+            self._responder(400, b"{}")
+            return False
+        acepto = base64.b64encode(hashlib.sha1(
+            (llave + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", acepto)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        return True
+
+    def _ws_leer(self):
+        leer = self.rfile.read
+        cab = leer(2)
+        if len(cab) < 2:
+            return None
+        op, n = cab[0] & 0x0F, cab[1] & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", leer(2))[0]
+        elif n == 127:
+            n = struct.unpack(">Q", leer(8))[0]
+        if n > 100000:
+            return None
+        mascara = leer(4) if cab[1] & 0x80 else b"\0\0\0\0"
+        return op, bytes(b ^ mascara[i % 4] for i, b in enumerate(leer(n)))
+
+    def _ws_mandar(self, datos, op):
+        n = len(datos)
+        if n < 126:
+            cab = bytes([0x80 | op, n])
+        elif n < 65536:
+            cab = bytes([0x80 | op, 126]) + struct.pack(">H", n)
+        else:
+            cab = bytes([0x80 | op, 127]) + struct.pack(">Q", n)
+        self.wfile.write(cab + datos)
+        self.wfile.flush()
+
+    def _video(self):
+        if not self._ws_abrir():
+            return
+        est = {"w": 960, "q": 60, "ok": False, "vivo": True, "camino": 0}
+        cond = threading.Condition()
+
+        def leer():
+            try:
+                while True:
+                    m = self._ws_leer()
+                    if m is None or m[0] == 8:
+                        break
+                    if m[0] != 1:
+                        continue
+                    try:
+                        o = json.loads(m[1])
+                    except ValueError:
+                        continue
+                    with cond:
+                        if not est["ok"]:
+                            if not secrets.compare_digest(str(o.get("k", "")), CLAVE):
+                                break
+                            est["ok"] = True
+                        if "w" in o:
+                            est["w"] = max(200, min(int(o["w"]), 2560))
+                        if "q" in o:
+                            est["q"] = max(20, min(int(o["q"]), 95))
+                        if o.get("a") == "listo":
+                            est["camino"] = max(0, est["camino"] - 1)
+                        cond.notify_all()
+            except (OSError, ValueError, struct.error):
+                pass
+            with cond:
+                est["vivo"] = False
+                cond.notify_all()
+
+        threading.Thread(target=leer, daemon=True).start()
+        ultima, ultimo_cursor, enviada = None, None, 0.0
+        try:
+            while True:
+                with cond:
+                    while est["vivo"] and (not est["ok"] or est["camino"] >= 2):
+                        cond.wait(1)
+                    if not est["vivo"]:
+                        break
+                    w, q = est["w"], est["q"]
+                cuerpo, tipo, gz = imagen_pantalla(w, q)
+                cursor = pos_cursor()
+                if cuerpo == ultima and time.time() - enviada < 3:
+                    if cursor != ultimo_cursor:        # solo se ha movido el puntero
+                        self._ws_mandar(json.dumps({"c": cursor}).encode(), 1)
+                        ultimo_cursor = cursor
+                    time.sleep(0.08)
+                    continue
+                cab = json.dumps({"t": tipo, "z": 1 if gz else 0, "c": cursor}).encode()
+                with cond:
+                    est["camino"] += 1
+                self._ws_mandar(struct.pack(">H", len(cab)) + cab + cuerpo, 2)
+                ultima, ultimo_cursor, enviada = cuerpo, cursor, time.time()
+        except (OSError, ValueError):
+            pass
 
     def _websocket(self):
         llave = self.headers.get("Sec-WebSocket-Key")

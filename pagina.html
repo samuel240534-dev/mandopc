@@ -360,7 +360,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 6;
+const VERSION_PAGINA = 7;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1033,10 +1033,69 @@ function toast(t) {
   clearTimeout(el._t); el._t = setTimeout(() => (el.style.opacity = 0), 2200);
 }
 
+// ---- Imagen en directo por WebSocket: el PC la manda seguida, sin esperar a que se pida ----
+let anteriorImg = null;
+function ponerImagen(url, c) {
+  img.src = url;
+  if (c && Date.now() - ultimoWs > 500 && !sinConfirmar.length) posServidor(c);
+  else pintarCursor();
+  $("avisoPantalla").style.display = "none";
+  if (anteriorImg && anteriorImg.startsWith("blob:")) URL.revokeObjectURL(anteriorImg);
+  anteriorImg = url;
+  ponerConectado();
+}
+const sinVideo = {};                         // ordenadores que no lo tienen (versión antigua): se usa el modo de antes
+async function verEnDirecto(g) {
+  const host = (pcActual && pcActual.host) || location.host;
+  let w;
+  try { w = new WebSocket("ws://" + host + "/video"); } catch (e) { return false; }
+  w.binaryType = "arraybuffer";
+  let recibidas = 0, vivo = true, abierto = false, cola = Promise.resolve();
+  const medida = () => ({ w: Math.round(Math.min(1920, visor.clientWidth * Math.min(devicePixelRatio, 2) * zoom * AJ.calidad)),
+    q: Math.round(60 * AJ.calidad) });
+  let ultimaMedida = medida();
+  w.onopen = () => { abierto = true; w.send(JSON.stringify(Object.assign({ k: clave }, ultimaMedida))); };
+  w.onclose = w.onerror = () => { vivo = false; };
+  w.onmessage = (ev) => {
+    if (typeof ev.data === "string") {         // solo se movió el puntero
+      try { const m = JSON.parse(ev.data); if (m.c && Date.now() - ultimoWs > 500 && !sinConfirmar.length) posServidor(m.c); } catch (e) {}
+      return;
+    }
+    recibidas++;
+    const d = new DataView(ev.data), n = d.getUint16(0);
+    const cab = JSON.parse(new TextDecoder().decode(new Uint8Array(ev.data, 2, n)));
+    const url = URL.createObjectURL(new Blob([new Uint8Array(ev.data, 2 + n)], { type: cab.t }));
+    cola = cola.then(async () => {             // en orden, y avisar al PC cuando ya se ve
+      try {
+        const nueva = new Image(); nueva.src = url; await nueva.decode();
+        if (g !== gen) { URL.revokeObjectURL(url); return; }
+        ponerImagen(url, cab.c);
+      } catch (e) { URL.revokeObjectURL(url); }
+      if (w.readyState === 1) w.send('{"a":"listo"}');
+    });
+  };
+  const inicio = Date.now();
+  while (vivo && g === gen && !document.hidden && !pausa && clave) {
+    await esperar(250);
+    if (!recibidas && Date.now() - inicio > 5000) break;      // no contesta: modo de antes
+    const m = medida();
+    if (m.w !== ultimaMedida.w || m.q !== ultimaMedida.q) { ultimaMedida = m; if (w.readyState === 1) w.send(JSON.stringify(m)); }
+  }
+  try { w.close(); } catch (e) {}
+  return recibidas > 0 ? "si" : abierto ? "viejo" : "no";
+}
+
 async function buclePantalla() {
-  let anterior = null;
+  let fallos = 0;
   while (true) {
     if (document.hidden || pausa || !clave) { await esperar(300); continue; }
+    if (via !== "bt" && typeof WebSocket !== "undefined" && pcActual && !sinVideo[pcActual.id]) {
+      const g = gen, pc = pcActual;
+      const r = await verEnDirecto(g);
+      if (r === "si") { fallos = 0; continue; }
+      if (g === gen && (r === "viejo" || ++fallos >= 3)) { sinVideo[pc.id] = true; fallos = 0; }
+      // si no se pudo, una imagen del modo de antes (y si tampoco, se ve "Sin conexión")
+    }
     try {
       let w = Math.round(Math.min(1920, visor.clientWidth * Math.min(devicePixelRatio, 2) * zoom * AJ.calidad));
       const g = gen;
@@ -1057,13 +1116,7 @@ async function buclePantalla() {
       }
       const nueva = new Image(); nueva.src = url; await nueva.decode();
       if (g !== gen) { URL.revokeObjectURL(url); continue; }
-      img.src = url;
-      if (xc && Date.now() - ultimoWs > 500 && !sinConfirmar.length) posServidor(xc.split(",").map(Number));
-      else pintarCursor();
-      $("avisoPantalla").style.display = "none";
-      if (anterior && anterior.startsWith("blob:")) URL.revokeObjectURL(anterior);
-      anterior = url;
-      ponerConectado();
+      ponerImagen(url, xc ? xc.split(",").map(Number) : null);
     } catch (e) {
       if (clave) { estado.textContent = "Sin conexión con " + (pcActual ? pcActual.nombre : "el ordenador"); estado.className = "mal"; }
       await esperar(1500);
