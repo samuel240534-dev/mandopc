@@ -1,0 +1,21 @@
+MANDO PC - para el ordenador (Windows 10 y 11)
+
+INSTALAR
+1. Haz doble clic en Instalar.bat y acepta el aviso de Windows (pide permiso de administrador).
+2. Listo. Mando PC queda funcionando solo, sin ventanas, desde que enciendes el ordenador
+   (tambien en la pantalla de bloqueo, sin quitar tu contrasena).
+3. En el movil abre la app Mando PC: con el movil en el mismo Wi-Fi, el ordenador sale solo.
+   Tocalo y ya esta. Despues tambien funciona por Bluetooth.
+
+LA CLAVE
+- El primer movil la recibe solo. Para otro movil: en la app pulsa "Ver la clave en el ordenador"
+  y aparecera en la pantalla del PC. Tambien esta en el archivo clave.txt de esta carpeta.
+
+ACTUALIZACIONES
+- Mando PC mira cada 5 minutos si hay una version nueva y se actualiza solo.
+  La app del movil tambien se actualiza sola al conectarse.
+
+QUITAR
+- Doble clic en Desinstalar.bat.
+
+No borres la carpeta "python": el mando la necesita (no hace falta instalar Python).

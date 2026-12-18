@@ -1,11 +1,9 @@
 # =====================================================================
-#  MANDO MOVIL - Controla el ordenador desde el movil
+#  MANDO PC - Controla el ordenador desde el movil
 #
-#  Ejecuta este archivo en el PC (Windows 11) y abre en el movil la
-#  direccion que aparece en pantalla. Los dos deben estar en la
-#  misma red Wi-Fi.
-#
-#  No necesita instalar nada aparte de Python.
+#  Lo abre el vigilante (vigilante.py) al encender el PC, sin ventana.
+#  La app Mando PC del movil lo encuentra sola en el mismo Wi-Fi
+#  (o por Bluetooth). No necesita instalar nada aparte de Python.
 # =====================================================================
 import base64
 import ctypes
@@ -436,6 +434,8 @@ def escribir_texto(texto):
         unidad = int.from_bytes(datos[i:i + 2], "little")
         if unidad == 10:  # salto de linea -> Intro
             entradas += [_tecla(0x0D), _tecla(0x0D, 0, TECLA_SUELTA)]
+        elif unidad == 8:  # "\b" -> borrar (escribir al momento desde el movil)
+            entradas += [_tecla(0x08), _tecla(0x08, 0, TECLA_SUELTA)]
         else:
             entradas += [_tecla(0, unidad, TECLA_UNICODE),
                          _tecla(0, unidad, TECLA_UNICODE | TECLA_SUELTA)]
@@ -444,12 +444,15 @@ def escribir_texto(texto):
 
 
 boton_mantenido = False
+ULTIMA_ACTIVIDAD = [0.0]   # cuando llego la ultima orden del movil (para la imagen en directo)
 
 
 def ejecutar(orden):
     global boton_mantenido
     seguir_escritorio()
     a = orden.get("a")
+    if a not in ("ping", "programas", "info"):
+        ULTIMA_ACTIVIDAD[0] = time.time()
     if a == "mover":
         dx, dy = int(orden.get("dx", 0)), int(orden.get("dy", 0))
         if dx or dy:
@@ -579,6 +582,81 @@ def ip_local():
 CLAVE = leer_clave()
 IP = ip_local()
 MAC = mac_de(IP)
+_MAC_BUENA = r"^[0-9A-Fa-f]{2}([-:][0-9A-Fa-f]{2}){5}$"
+
+
+def vigilar_red():
+    """Al encender, el mando arranca antes que la red: volver a mirar la IP y la MAC
+    hasta tenerlas bien, y despues por si cambian (otro Wi-Fi, otro router...)."""
+    global IP, MAC
+    while True:
+        time.sleep(15)
+        try:
+            ip = ip_local()
+            if ip != IP or not re.match(_MAC_BUENA, MAC or ""):
+                IP, MAC = ip, mac_de(ip)
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------------
+#  Proteccion de la clave: tras 30 claves mal en un minuto desde el mismo
+#  sitio, se le ignora un minuto (asi no se puede probar clave tras clave).
+# ---------------------------------------------------------------------
+_fallos = {}
+_fallos_cerrojo = threading.Lock()
+
+
+def clave_correcta(quien, k):
+    ahora = time.time()
+    with _fallos_cerrojo:
+        f = _fallos.get(quien)
+        if f and ahora - f[1] > 60:
+            del _fallos[quien]
+            f = None
+        if f and f[0] >= 30:
+            return False
+    if secrets.compare_digest(str(k or ""), CLAVE):
+        return True
+    with _fallos_cerrojo:
+        f = _fallos.setdefault(quien, [0, ahora])
+        f[0] += 1
+        if len(_fallos) > 1000:
+            _fallos.clear()
+    return False
+
+
+# ---------------------------------------------------------------------
+#  Ensenar la clave en la pantalla del PC (para un movil nuevo).
+#  Solo quien ve la pantalla del ordenador puede leerla.
+# ---------------------------------------------------------------------
+_ultima_muestra = [0.0]
+
+
+def mostrar_clave_en_pantalla():
+    if time.time() - _ultima_muestra[0] < 15:
+        return False
+    _ultima_muestra[0] = time.time()
+
+    def ventana():
+        texto = ("Un movil quiere conectarse a Mando PC.\n\n"
+                 "La clave es:     %s\n\n"
+                 "Escribela en el movil. Si no has sido tu, cierra esta ventana.\n"
+                 "(Se cierra sola en un minuto.)" % "  ".join(CLAVE.upper()))
+        if not EN_WINDOWS:
+            print("  [prueba]", texto)
+            return
+        seguir_escritorio()
+        try:
+            f = user32.MessageBoxTimeoutW
+            f.argtypes = (H, ctypes.c_wchar_p, ctypes.c_wchar_p, wintypes.UINT, wintypes.WORD, wintypes.DWORD)
+            # informacion | encima de todo | al frente
+            f(None, texto, "Mando PC - clave", 0x40 | 0x1000 | 0x10000 | 0x40000, 0, 60000)
+        except Exception:
+            user32.MessageBoxW(None, texto, "Mando PC - clave", 0x40 | 0x1000 | 0x10000 | 0x40000)
+
+    threading.Thread(target=ventana, daemon=True).start()
+    return True
 with open(os.path.join(CARPETA, "pagina.html"), encoding="utf-8") as f:
     PAGINA_TXT = f.read()
     PAGINA = PAGINA_TXT.encode("utf-8")
@@ -721,8 +799,12 @@ def _bt_atender(con):
                 break
             msg = json.loads(_bt_leer(con, largo))
             i, ruta, d = msg.get("i"), msg.get("r"), msg.get("d") or {}
+            if ruta == "mostrarClave":
+                ok = mostrar_clave_en_pantalla()
+                enviar({"i": i, "e": 200, "t": "application/json"}, json.dumps({"ok": ok}).encode())
+                continue
             if not autorizado[0]:
-                if not secrets.compare_digest(str(d.get("k", "")), CLAVE):
+                if not clave_correcta("bt:" + str(id(con)), d.get("k")):
                     enviar({"i": i, "e": 403, "t": "application/json"}, b'{"error":"clave"}')
                     continue
                 autorizado[0] = True
@@ -918,17 +1000,25 @@ class Manejador(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ruta = urlparse(self.path).path
-        if ruta not in ("/orden", "/pantalla"):
+        if ruta not in ("/orden", "/pantalla", "/mostrar-clave"):
             return self._responder(404, b"{}")
         try:
             largo = min(int(self.headers.get("Content-Length", 0)), 100000)
             orden = json.loads(self.rfile.read(largo) or b"{}")
+            if not isinstance(orden, dict):
+                raise ValueError
         except (ValueError, json.JSONDecodeError):
             return self._responder(400, b'{"error":"datos"}')
-        if not secrets.compare_digest(str(orden.get("k", "")), CLAVE):
+        if ruta == "/mostrar-clave":
+            return self._responder(200, json.dumps({"ok": mostrar_clave_en_pantalla()}).encode())
+        if not clave_correcta(self.client_address[0], orden.get("k")):
             return self._responder(403, b'{"error":"clave"}')
         if ruta == "/pantalla":
-            return self._enviar_pantalla(int(orden.get("w", 960)), int(orden.get("q", 70)))
+            try:
+                w, q = int(orden.get("w", 960)), int(orden.get("q", 70))
+            except (TypeError, ValueError):
+                w, q = 960, 70
+            return self._enviar_pantalla(w, q)
         try:
             res = ejecutar(orden)
         except Exception as e:
@@ -1008,7 +1098,7 @@ class Manejador(BaseHTTPRequestHandler):
                         continue
                     with cond:
                         if not est["ok"]:
-                            if not secrets.compare_digest(str(o.get("k", "")), CLAVE):
+                            if not clave_correcta(self.client_address[0], o.get("k")):
                                 break
                             est["ok"] = True
                         if "w" in o:
@@ -1040,7 +1130,10 @@ class Manejador(BaseHTTPRequestHandler):
                     if cursor != ultimo_cursor:        # solo se ha movido el puntero
                         self._ws_mandar(json.dumps({"c": cursor}).encode(), 1)
                         ultimo_cursor = cursor
-                    time.sleep(0.08)
+                    # Mientras usas el mando se mira muy a menudo (mas fluido); si no tocas
+                    # nada, mas despacio para no gastar el ordenador
+                    reposo = time.time() - max(ULTIMA_ACTIVIDAD[0], enviada)
+                    time.sleep(0.03 if reposo < 3 else 0.08 if reposo < 20 else 0.2)
                     continue
                 cab = json.dumps({"t": tipo, "z": 1 if gz else 0, "c": cursor}).encode()
                 with cond:
@@ -1089,8 +1182,10 @@ class Manejador(BaseHTTPRequestHandler):
                 orden = json.loads(datos)
             except ValueError:
                 continue
+            if not isinstance(orden, dict):
+                continue
             if not autorizado:
-                if not secrets.compare_digest(str(orden.get("k", "")), CLAVE):
+                if not clave_correcta(self.client_address[0], orden.get("k")):
                     self._ws_enviar({"error": "clave"})
                     break
                 autorizado = True
@@ -1144,6 +1239,7 @@ def main():
     print("   Bluetooth:", arrancar_bluetooth())
     print("   Busqueda desde el movil:", arrancar_busqueda())
     print()
+    threading.Thread(target=vigilar_red, daemon=True).start()
     servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
     try:
         servidor.serve_forever()

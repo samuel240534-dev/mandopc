@@ -11,6 +11,7 @@
   /* Estilo minimalista: fondo oscuro, botones planos, un solo color de acento */
   :root { --fondo: #0b0d10; --sup: #16191d; --sup2: #23272d; --texto: #e6e8eb; --suave: #8b929a; --acento: #9d5cff; --borde: #9d5cff; --tinte: rgba(157, 92, 255, .22); --brillo: 0 0 7px rgba(157, 92, 255, .45); --bordeSuave: rgba(157, 92, 255, .45); --brilloIn: rgba(157, 92, 255, .08); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
   body { display: flex; flex-direction: column; height: 100dvh; }
@@ -205,7 +206,7 @@
   <div class="inicioSub">Toca uno para conectarte</div>
   <div id="listaPCs"></div>
   <button id="anadirPC"></button>
-  <div class="pieInicio">El ordenador tiene que tener abierto Mando PC y estar en el mismo Wi-Fi que el móvil.</div>
+  <div class="pieInicio">El ordenador tiene que tener instalado Mando PC (funciona solo, sin abrir nada) y estar encendido. En el mismo Wi-Fi se encuentra solo; si no, por Bluetooth.</div>
 </section>
 
 <div id="formPC" class="hoja" hidden>
@@ -217,8 +218,9 @@
       <div id="pcBtLista"></div>
       <small id="pcBtNota">No hace falta emparejar: al conectarte una vez por Wi-Fi, el móvil aprende el Bluetooth del ordenador.</small></div>
     <label class="campo">Dirección IP (Wi-Fi o desde fuera)<input id="pcHost" placeholder="192.168.1.35" inputmode="decimal" autocomplete="off" autocapitalize="none" spellcheck="false">
-      <small>Sale en la ventana de Mando PC del ordenador. Si pones Bluetooth e IP, la app usa el Bluetooth cuando estás cerca y la IP cuando no.</small></label>
-    <label class="campo">Clave<input id="pcClave" placeholder="6 letras o números" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <small>Normalmente no hace falta: la app encuentra sola el ordenador en tu Wi-Fi. Si pones Bluetooth e IP, la app usa el Wi-Fi si puede y, si no, el Bluetooth.</small></label>
+    <label class="campo">Clave<input id="pcClave" placeholder="6 letras o números" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <small>Si no la sabes, déjala vacía: al conectarte podrás verla en la pantalla del ordenador.</small></label>
     <div class="nota" id="pcMac"></div>
     <button class="guardarPC" id="guardarPC">Guardar</button>
     <button class="restablecer" id="quitarPC" hidden>Quitar de la lista</button>
@@ -226,8 +228,10 @@
 </div>
 
 <div id="pedirClave">
-  <p>Escribe la clave que aparece en la ventana del ordenador (6 letras/números):</p>
-  <input id="claveInput" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <h2 style="margin:0;font-size:22px">Falta la clave</h2>
+  <p style="margin:0;color:var(--suave);line-height:1.5">Es la clave de 6 letras o números de este ordenador. Pulsa «Ver la clave en el ordenador» y aparecerá en su pantalla.</p>
+  <button class="b" id="claveVer">Ver la clave en el ordenador</button>
+  <input id="claveInput" placeholder="Escribe la clave" autocomplete="off" autocapitalize="none" spellcheck="false">
   <button class="b azul" id="claveOk">Entrar</button>
   <button class="b volver" id="claveVolver">Volver a mis ordenadores</button>
 </div>
@@ -280,6 +284,7 @@
         <div class="escribirBotones">
           <button class="b ico enviar" id="enviarTexto" aria-label="Enviar texto"></button>
           <button class="b ico" id="conIntro" aria-label="Pulsar Intro después"></button>
+          <button class="b ico" id="alMomento" aria-label="Escribir al momento"></button>
         </div>
       </div>
       <div id="iconosTeclado"></div>
@@ -360,7 +365,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 8;
+const VERSION_PAGINA = 9;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -371,7 +376,7 @@ const estado = $("estado");
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
   recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
-  lupa: false, lupaZoom: 3, lupaTam: 80 };
+  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -454,7 +459,7 @@ document.addEventListener("pointerdown", (e) => {
 }, true);
 
 function ponerConectado() {
-  estado.textContent = "● Conectado" + (pcActual ? " a " + pcActual.nombre : "") + (via === "bt" ? " · Bluetooth" : "");
+  estado.textContent = "● Conectado" + (pcActual ? " a " + pcActual.nombre : "") + (via === "bt" ? " · Bluetooth" : " · Wi-Fi");
   estado.className = "";
 }
 // ---- Bluetooth: la app de Android hace de puente (AndroidBT); la página habla con él con mensajes ----
@@ -540,6 +545,35 @@ $("claveOk").onclick = () => {
   $("pedirClave").style.display = "none";
   conectarA(pcActual);
 };
+// Pedir al ordenador que enseñe su clave en su pantalla (solo la ve quien está delante del PC)
+$("claveVer").onclick = async () => {
+  vibrar();
+  const pc = pcActual; if (!pc) return;
+  let ok = null;
+  if (pc.host) {
+    const ctl = new AbortController(), tope = setTimeout(() => ctl.abort(), 3000);
+    try {
+      const r = await fetch(baseDe(pc) + "/mostrar-clave", { method: "POST", body: "{}", signal: ctl.signal });
+      ok = r.status === 404 ? "viejo" : !!(await r.json()).ok;
+    } catch (e) {}
+    clearTimeout(tope);
+  }
+  if (ok === null && BTN && pc.bt) {
+    toast("Buscando el ordenador por Bluetooth…");
+    if (via !== "bt") {
+      let err = await btConectar(pc);
+      if (err === "permiso" && await btPermiso()) err = await btConectar(pc);
+      if (!err && pcActual === pc) via = "bt";
+    }
+    if (via === "bt") { const res = await btPedir("mostrarClave", {}); if (res) try { ok = !!JSON.parse(res.c).ok; } catch (e) {} }
+  }
+  if (pcActual !== pc) return;
+  toast(ok === null ? "No llego al ordenador. ¿Está encendido?" :
+        ok === "viejo" ? "Ese ordenador tiene un Mando PC antiguo: mira el archivo clave.txt de su carpeta" :
+        ok ? "Mira la pantalla del ordenador: ahí está la clave" : "Ya está en la pantalla del ordenador. Espera unos segundos para pedirla otra vez");
+  $("claveInput").focus();
+};
+$("claveInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("claveOk").click(); });
 $("claveVolver").onclick = () => { if (history.state && history.state.mando) history.back(); else mostrarInicio(); };
 
 // ---- Pestañas ----
@@ -640,15 +674,15 @@ async function cargarDatos() {
   const r = await orden({ a: "info" });
   if (r && r.v) actualizarPagina(r.v);
   if (r && pcActual) {                     // recordar los datos de este ordenador
-    if (r.mac) pcActual.mac = r.mac;
+    if (r.mac && /^[0-9a-f]{2}([-:][0-9a-f]{2}){5}$/i.test(r.mac)) pcActual.mac = r.mac;   // no guardar "desconocida"
     if (r.canal) pcActual.btCanal = r.canal;
     if (r.bt && !pcActual.bt && !/^[0:]+$/.test(r.bt)) { pcActual.bt = r.bt; pcActual.btNombre = r.nombre || ""; }
     if (r.nombre && pcActual.nombre === "Mi ordenador") pcActual.nombre = r.nombre;
     guardarPCS(); ponerConectado();
   }
-  if (r && r.mac) $("datosEncender").innerHTML =
-    "Para <b>encender</b> el PC con la app <b>Wake On Lan</b> del móvil usa:<br>" +
-    "MAC: <b>" + r.mac + "</b><br>IP: <b>" + r.ip + "</b>";
+  if (r && r.mac && /^[0-9a-f]{2}([-:][0-9a-f]{2}){5}$/i.test(r.mac)) $("datosEncender").innerHTML =
+    "Para <b>encender</b> el PC desde el móvil: cuando en Mis ordenadores salga apagado, toca el botón de encender que aparece a su lado " +
+    "(el PC tiene que tener activado «Wake-on-LAN»).<br>MAC: <b>" + r.mac + "</b> · IP: <b>" + r.ip + "</b>";
 }
 
 // ---- Arrastrar (mantener botón pulsado) ----
@@ -979,8 +1013,36 @@ let conIntro = false;
 $("enviarTexto").innerHTML = svg("enviar") + "<span>Enviar</span>";
 $("conIntro").innerHTML = svg("intro") + "<span>+ Intro</span>";
 $("conIntro").onclick = () => { vibrar(); conIntro = !conIntro; $("conIntro").classList.toggle("activo", conIntro); };
+// «Al momento»: cada letra sale en el PC mientras escribes (también el dictado y las correcciones)
+let vivoTxt = "";
+Object.assign(ICONO, { rayo: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>' });
+$("alMomento").innerHTML = svg("rayo") + "<span>Al momento</span>";
+function ponerAlMomento(on) {
+  AJ.alMomento = on; guardarAJ();
+  $("alMomento").classList.toggle("activo", on);
+  $("conIntro").hidden = on;
+  vivoTxt = on ? Array.from($("texto").value).join("") : "";
+  $("texto").placeholder = on ? "Lo que escribas sale en el ordenador al momento" : "Escribe o dicta aquí";
+  $("enviarTexto").innerHTML = svg(on ? "intro" : "enviar") + "<span>" + (on ? "Intro" : "Enviar") + "</span>";
+}
+$("alMomento").onclick = () => { vibrar(); ponerAlMomento(!AJ.alMomento); if (AJ.alMomento) { $("texto").value = ""; vivoTxt = ""; $("texto").focus(); } };
+$("texto").addEventListener("input", () => {
+  if (!AJ.alMomento || !clave) return;
+  const antes = Array.from(vivoTxt), ahora = Array.from($("texto").value);
+  let p = 0;
+  while (p < antes.length && p < ahora.length && antes[p] === ahora[p]) p++;
+  const envio = "\b".repeat(antes.length - p) + ahora.slice(p).join("");
+  vivoTxt = $("texto").value;
+  if (envio) enviarRapido({ a: "texto", t: envio });
+});
+ponerAlMomento(!!AJ.alMomento);
 $("enviarTexto").onclick = async () => {
   vibrar();
+  if (AJ.alMomento) {                     // en «Al momento» este botón es Intro
+    enviarRapido({ a: "teclas", t: ["intro"] });
+    $("texto").value = ""; vivoTxt = "";
+    return;
+  }
   const t = $("texto").value;
   if (!t) return;
   const r = await orden({ a: "texto", t });
@@ -1064,9 +1126,13 @@ async function verEnDirecto(g) {
     recibidas++;
     const d = new DataView(ev.data), n = d.getUint16(0);
     const cab = JSON.parse(new TextDecoder().decode(new Uint8Array(ev.data, 2, n)));
-    const url = URL.createObjectURL(new Blob([new Uint8Array(ev.data, 2 + n)], { type: cab.t }));
+    let datos = new Blob([new Uint8Array(ev.data, 2 + n)], { type: cab.t });
     cola = cola.then(async () => {             // en orden, y avisar al PC cuando ya se ve
+      let url = "";
       try {
+        if (cab.z && typeof DecompressionStream !== "undefined")   // PC sin JPEG: imagen comprimida
+          datos = new Blob([await new Response(datos.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()], { type: cab.t });
+        url = URL.createObjectURL(datos);
         const nueva = new Image(); nueva.src = url; await nueva.decode();
         if (g !== gen) { URL.revokeObjectURL(url); return; }
         ponerImagen(url, cab.c);
