@@ -360,7 +360,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 7;
+const VERSION_PAGINA = 8;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1085,6 +1085,7 @@ async function verEnDirecto(g) {
   return recibidas > 0 ? "si" : abierto ? "viejo" : "no";
 }
 
+let btSig = null;                            // siguiente imagen ya pedida por Bluetooth
 async function buclePantalla() {
   let fallos = 0;
   while (true) {
@@ -1102,10 +1103,18 @@ async function buclePantalla() {
       let url, xc;
       if (via === "bt") {                       // por Bluetooth: imagen más pequeña para que vaya fluido
         w = Math.min(w, Math.round(900 * AJ.calidad));
-        const res = await btPedir("pantalla", { k: clave, w, q: Math.round(45 * AJ.calidad) }, 15000);
+        // Dos peticiones a la vez: mientras llega una, el PC ya prepara la siguiente
+        const pedir = () => ({ g, p: btPedir("pantalla", { k: clave, w, q: Math.round(40 * AJ.calidad), nueva: 1 }, 15000) });
+        const esta = btSig && btSig.g === g ? btSig : pedir();
+        btSig = pedir();
+        const res = await esta.p;
         if (g !== gen) continue;
-        if (!res) throw new Error();
-        if (res.h.e === 403) { pedirClave(); await esperar(1000); continue; }
+        if (!res) { btSig = null; throw new Error(); }
+        if (res.h.e === 403) { btSig = null; pedirClave(); await esperar(1000); continue; }
+        if (res.h.e === 304) {                    // la pantalla no ha cambiado
+          if (res.h.x && Date.now() - ultimoWs > 500 && !sinConfirmar.length) posServidor(res.h.x.split(",").map(Number));
+          ponerConectado(); await esperar(60); continue;
+        }
         url = "data:" + res.h.t + ";base64," + res.c; xc = res.h.x;
       } else {
         const r = await fetch(base + "/pantalla", { method: "POST", body: JSON.stringify({ k: clave, w, q: Math.round(65 * AJ.calidad) }) });
@@ -1331,7 +1340,16 @@ async function conectarA(pc) {
   enInicio(false);
   if (!history.state || !history.state.mando) history.pushState({ mando: 1 }, "");   // el botón Atrás del móvil vuelve al inicio
   if (!clave) return pedirClave();
-  if (BTN && pc.bt) {                       // en casa: primero Bluetooth; si no está cerca, la IP
+  // Si el PC está en el mismo Wi-Fi, mejor por Wi-Fi: la imagen va en directo y mucho más fluida.
+  // El Bluetooth queda para cuando no hay Wi-Fi.
+  let porWifi = false;
+  if (pc.host) {
+    const ctl = new AbortController(), tope = setTimeout(() => ctl.abort(), 1500);
+    try { porWifi = (await fetch(baseDe(pc) + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: clave }), signal: ctl.signal })).ok; } catch (e) {}
+    clearTimeout(tope);
+    if (g !== gen) return;
+  }
+  if (BTN && pc.bt && !porWifi) {           // sin Wi-Fi: Bluetooth; si no está cerca, la IP
     estado.textContent = "Buscando " + pc.nombre + " por Bluetooth…";
     let err = await btConectar(pc);
     if (err === "permiso" && await btPermiso()) err = await btConectar(pc);

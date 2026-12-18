@@ -701,11 +701,16 @@ def _bt_atender(con):
         with cerrojo:
             con.sendall(struct.pack(">I", len(datos)) + datos)
 
+    ultima = [None]
+
     def pantalla(i, d):
         try:
             cuerpo, tipo, gz = imagen_pantalla(int(d.get("w", 800)), int(d.get("q", 50)))
-            enviar({"i": i, "e": 200, "t": tipo, "z": 1 if gz else 0,
-                    "x": ",".join(map(str, pos_cursor()))}, cuerpo)
+            x = ",".join(map(str, pos_cursor()))
+            if d.get("nueva") and cuerpo == ultima[0]:     # no ha cambiado: no gastar Bluetooth
+                return enviar({"i": i, "e": 304, "t": tipo, "x": x})
+            ultima[0] = cuerpo
+            enviar({"i": i, "e": 200, "t": tipo, "z": 1 if gz else 0, "x": x}, cuerpo)
         except OSError:
             pass
 
