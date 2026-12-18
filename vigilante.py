@@ -127,11 +127,32 @@ def _bajar(url):
         return r.read()
 
 
+def _fijar_version(base):
+    """GitHub guarda copias de los archivos unos minutos y podria dar unos viejos y otros
+    nuevos mezclados. Se pide la ultima version exacta (su "commit") y se baja todo de ahi."""
+    import json
+    import re
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)$", base)
+    if not m:
+        return base
+    try:
+        api = "https://api.github.com/repos/%s/%s/commits/%s" % m.groups()
+        pet = urllib.request.Request(api, headers={"User-Agent": "MandoPC", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(pet, timeout=30) as r:
+            sha = json.loads(r.read().decode())["sha"]
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            return "https://raw.githubusercontent.com/%s/%s/%s" % (m.group(1), m.group(2), sha)
+    except Exception:
+        pass
+    return base
+
+
 def buscar_actualizacion():
     """Devuelve el conjunto de archivos cambiados (vacio si no hay nada nuevo)."""
     base = _leer(ARCHIVO_URL).rstrip("/")
     if not base.startswith("https://"):
         return set()
+    base = _fijar_version(base)
     try:
         remota = int(_bajar(base + "/version.txt").decode().strip())
     except Exception as e:
