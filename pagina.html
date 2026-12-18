@@ -22,6 +22,10 @@
   #visor .aviso { margin: auto; }
   #cursor { position: absolute; left: 0; top: 0; width: 18px; height: 26px; pointer-events: none; display: none;
     filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); z-index: 2; }
+  #lupa { position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none; display: none; z-index: 3;
+    background-color: #000; background-repeat: no-repeat; border: 3px solid var(--acento);
+    box-shadow: 0 0 12px rgba(0,0,0,.7); overflow: hidden; }
+  #lupa svg { position: absolute; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
   #visor .aviso { color: var(--suave); padding: 20px; text-align: center; font-size: 14px; }
   .punto { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
     border: 2px solid var(--acento); pointer-events: none; animation: desaparece .5s forwards; }
@@ -234,7 +238,8 @@
 <section id="arriba">
   <div id="visor"><div class="aviso" id="avisoPantalla">Cargando la pantalla del ordenador…</div>
     <img id="pantallaImg" alt="">
-    <svg id="cursor" viewBox="0 0 12 20"><path d="M0 0V17L4 13L7 20L10 19L7 12H12Z" fill="#fff" stroke="#000" stroke-width="1"/></svg></div>
+    <svg id="cursor" viewBox="0 0 12 20"><path d="M0 0V17L4 13L7 20L10 19L7 12H12Z" fill="#fff" stroke="#000" stroke-width="1"/></svg>
+    <div id="lupa"><svg viewBox="0 0 12 20"></svg></div></div>
   <div id="estado">Conectando…</div>
 </section>
 
@@ -355,7 +360,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 4;
+const VERSION_PAGINA = 5;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -365,7 +370,8 @@ const estado = $("estado");
 
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
-  recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [] };
+  recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
+  lupa: false, lupaZoom: 3, lupaTam: 130 };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -740,10 +746,10 @@ repintarBotones();
 let srv = null, seq = 0, sinConfirmar = [], ultimoWs = 0;
 function pintarCursor() {
   const cur = $("cursor"), im = $("pantallaImg");
-  if (!srv || !im.naturalWidth || !im.clientWidth) { cur.style.display = "none"; return; }
+  if (!srv || !im.naturalWidth || !im.clientWidth) { cur.style.display = "none"; $("lupa").style.display = "none"; return; }
   let x = srv.x, y = srv.y;
   for (const p of sinConfirmar) { x += p.dx; y += p.dy; }
-  if (srv.x < 0 || srv.x >= srv.sw || srv.y < 0 || srv.y >= srv.sh) { cur.style.display = "none"; return; } // otro monitor
+  if (srv.x < 0 || srv.x >= srv.sw || srv.y < 0 || srv.y >= srv.sh) { cur.style.display = "none"; $("lupa").style.display = "none"; return; } // otro monitor
   x = Math.max(0, Math.min(srv.sw - 1, x)); y = Math.max(0, Math.min(srv.sh - 1, y));
   cur.style.display = "block";
   const forma = srv.texto ? "texto" : "flecha";
@@ -764,7 +770,26 @@ function pintarCursor() {
   pintarCursor.ult = [x, y];
   cur.style.transform = "translate(" + (im.offsetLeft + x / srv.sw * im.clientWidth) + "px," +
     (im.offsetTop + y / srv.sh * im.clientHeight) + "px)" + (srv.texto ? " translate(" + (-ancho / 2) + "px," + (-alto / 2) + "px)" : "");
+  pintarLupa(im, x / srv.sw * im.clientWidth, y / srv.sh * im.clientHeight, ancho, alto, cur.innerHTML);
   if (movido) centrarEnCursor(true);
+}
+// ---- Lupa: un círculo que agranda lo que hay alrededor del puntero (se activa en Ajustes) ----
+function pintarLupa(im, px, py, ancho, alto, dibujo) {
+  const lu = $("lupa");
+  if (!AJ.lupa || !im.src) { lu.style.display = "none"; return; }
+  const z = AJ.lupaZoom, D = AJ.lupaTam, r = D / 2;
+  lu.style.display = "block";
+  lu.style.width = lu.style.height = D + "px";
+  if (lu.dataset.src !== im.src) { lu.dataset.src = im.src; lu.style.backgroundImage = 'url("' + im.src + '")'; }
+  lu.style.backgroundSize = (im.clientWidth * z) + "px " + (im.clientHeight * z) + "px";
+  lu.style.backgroundPosition = (r - px * z - 3) + "px " + (r - py * z - 3) + "px";   // 3 = borde
+  lu.style.transform = "translate(" + (im.offsetLeft + px - r) + "px," + (im.offsetTop + py - r) + "px)";
+  const sv = lu.firstElementChild;               // el puntero, también agrandado, en el centro
+  if (sv.innerHTML !== dibujo) sv.innerHTML = dibujo;
+  const texto = srv && srv.texto;
+  sv.style.width = (ancho * z) + "px"; sv.style.height = (alto * z) + "px";
+  sv.style.left = (r - 3 - (texto ? ancho * z / 2 : 0)) + "px";
+  sv.style.top = (r - 3 - (texto ? alto * z / 2 : 0)) + "px";
 }
 function posServidor(c, s) {
   srv = { x: c[0], y: c[1], sw: c[2], sh: c[3], texto: c[4] === 1, tam: c[5] };
@@ -1118,6 +1143,14 @@ function construirAjustes() {
   const n1 = document.createElement("div"); n1.className = "nota";
   n1.textContent = "«Rápida» va más fluida si el Wi-Fi es lento; «Nítida» se ve mejor pero gasta más.";
   c.appendChild(n1);
+
+  titulo(c, "Lupa");
+  opcionSeg(c, "Lupa en el puntero", SI_NO, "lupa", pintarCursor);
+  opcionSeg(c, "Aumento", [[2, "x2"], [3, "x3"], [4, "x4"]], "lupaZoom", pintarCursor);
+  opcionSeg(c, "Tamaño de la lupa", [[100, "Pequeña"], [130, "Media"], [170, "Grande"]], "lupaTam", pintarCursor);
+  const n3 = document.createElement("div"); n3.className = "nota";
+  n3.textContent = "Un círculo que agranda lo que hay alrededor del puntero, para verlo mejor.";
+  c.appendChild(n3);
 
   titulo(c, "Colocar botones");
   const n2 = document.createElement("div"); n2.className = "nota";
