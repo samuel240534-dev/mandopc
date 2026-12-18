@@ -90,6 +90,12 @@
   button.ico span { font-size: 11px; color: var(--suave); line-height: 1.1; }
   button.ico.on span { color: #fff; }
   .escribir { display: flex; gap: 6px; }
+  #frases { display: flex; flex-direction: column; gap: 6px; }
+  button.frase { text-align: left; min-height: 52px; padding: 10px 14px; font-size: 16px; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  button.frase.on { background: #5a1d2a; color: #fff; }
+  button.frase.nueva { color: var(--suave); font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  button.frase.nueva svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
   .escribir textarea { flex: 1; min-height: 110px; }
   .escribirBotones { display: flex; flex-direction: column; gap: 6px; width: 64px; }
   .escribirBotones button.ico { flex: 1; min-height: 50px; }
@@ -287,6 +293,8 @@
           <button class="b ico" id="alMomento" aria-label="Escribir al momento"></button>
         </div>
       </div>
+      <h3>Mis frases</h3>
+      <div id="frases"></div>
       <div id="iconosTeclado"></div>
     </div>
   </section>
@@ -365,7 +373,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 9;
+const VERSION_PAGINA = 10;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1049,6 +1057,51 @@ $("enviarTexto").onclick = async () => {
   if (r && conIntro) await orden({ a: "teclas", t: ["intro"] });
   if (r) $("texto").value = "";
 };
+
+// ---- Mis frases: textos que usas mucho (correo, dirección, saludos…) con un solo toque ----
+// Guardar: escribe en el cuadro y toca «Guardar lo escrito». Borrar: mantener pulsada la frase y tocar otra vez.
+let FRASES = [];
+try { FRASES = JSON.parse(localStorage.getItem("frases") || "[]"); } catch (e) { FRASES = []; }
+function guardarFrases() { localStorage.setItem("frases", JSON.stringify(FRASES)); }
+function pintarFrases() {
+  const c = $("frases"); c.innerHTML = "";
+  FRASES.forEach((f, i) => {
+    const b = document.createElement("button"); b.className = "b frase"; b.textContent = f;
+    let armado = null, largo = null, fueLargo = false;
+    const desarmar = () => { clearTimeout(armado); armado = null; b.classList.remove("on"); b.textContent = f; };
+    b.addEventListener("pointerdown", () => {
+      fueLargo = false;
+      largo = setTimeout(() => {
+        fueLargo = true; vibrarMs(30);
+        b.classList.add("on"); b.textContent = "Toca otra vez para borrar";
+        armado = setTimeout(desarmar, 4000);
+      }, 600);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(largo)));
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+    b.onclick = async () => {
+      if (fueLargo) { fueLargo = false; return; }
+      if (armado) { desarmar(); FRASES.splice(i, 1); guardarFrases(); pintarFrases(); toast("Frase borrada"); return; }
+      vibrar();
+      const r = await orden({ a: "texto", t: f });
+      if (r && conIntro && !AJ.alMomento) await orden({ a: "teclas", t: ["intro"] });
+    };
+    c.appendChild(b);
+  });
+  const n = document.createElement("button"); n.className = "b frase nueva";
+  n.innerHTML = svg("mas") + "<span>Guardar lo escrito como frase</span>";
+  n.onclick = () => {
+    vibrar();
+    const t = $("texto").value.trim();
+    if (!t) { toast("Escribe primero la frase en el cuadro de arriba"); $("texto").focus(); return; }
+    if (FRASES.includes(t)) { toast("Esa frase ya está guardada"); return; }
+    FRASES.push(t); guardarFrases(); pintarFrases();
+    if (!AJ.alMomento) $("texto").value = "";
+    toast("Frase guardada");
+  };
+  c.appendChild(n);
+}
+pintarFrases();
 
 // ---- Pantalla: ver el ordenador y tocar para hacer clic ----
 const visor = $("visor"), img = $("pantallaImg");
