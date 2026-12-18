@@ -507,6 +507,9 @@ def ejecutar(orden):
     elif a == "info":
         return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
                 "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA}
+    elif a == "recibida":
+        # El movil ya tiene la clave (la recibio al buscar): dejar de darla a otros
+        _marcar_clave_entregada()
     elif a == "pagina":
         # La app del movil se guarda esta pantalla si es mas nueva que la suya
         return {"ok": True, "v": VERSION_PAGINA, "html": PAGINA_TXT}
@@ -822,6 +825,54 @@ def arrancar_bluetooth():
 
 
 
+# ---------------------------------------------------------------------
+#  Buscar ordenadores: la app pregunta por la red Wi-Fi ("MANDOPC?") y cada PC
+#  con Mando PC contesta con su nombre, IP y Bluetooth. La clave solo se da
+#  al primer movil (despues hay que escribirla), para que no la coja cualquiera.
+# ---------------------------------------------------------------------
+PUERTO_BUSCAR = 8766
+ARCHIVO_ENTREGADA = os.path.join(CARPETA, "clave_entregada.txt")
+
+
+def _marcar_clave_entregada():
+    if not os.path.exists(ARCHIVO_ENTREGADA):
+        try:
+            with open(ARCHIVO_ENTREGADA, "w", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+        except OSError:
+            pass
+
+
+def arrancar_busqueda():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("0.0.0.0", PUERTO_BUSCAR))
+    except OSError:
+        return "no disponible"
+
+    def atender():
+        while True:
+            try:
+                datos, quien = s.recvfrom(512)
+            except OSError:
+                time.sleep(1)
+                continue
+            if not datos.startswith(b"MANDOPC?"):
+                continue
+            r = {"mandopc": 1, "nombre": socket.gethostname(), "ip": ip_local(), "puerto": PUERTO,
+                 "bt": BT_DIR, "canal": BT_CANAL, "mac": MAC}
+            if not os.path.exists(ARCHIVO_ENTREGADA):
+                r["clave"] = CLAVE
+            try:
+                s.sendto(json.dumps(r).encode(), quien)
+            except OSError:
+                pass
+
+    threading.Thread(target=atender, daemon=True).start()
+    return "activada"
+
+
 class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # necesario para WebSocket
 
@@ -977,6 +1028,7 @@ def main():
     print(f"      MAC: {MAC}     IP: {ip}")
     print()
     print("   Bluetooth:", arrancar_bluetooth())
+    print("   Busqueda desde el movil:", arrancar_busqueda())
     print()
     servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
     try:

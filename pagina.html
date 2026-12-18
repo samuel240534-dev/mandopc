@@ -355,7 +355,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 3;
+const VERSION_PAGINA = 4;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1227,8 +1227,8 @@ function mostrarInicio() {
   if (mantenido) mantenido = false;
   enInicio(true);
   pintarInicio();
-  comprobarTodos();
-  clearInterval(comprobarT); comprobarT = setInterval(comprobarTodos, 5000);
+  comprobarTodos(); buscarPCs();
+  clearInterval(comprobarT); comprobarT = setInterval(() => { comprobarTodos(); buscarPCs(); }, 5000);
 }
 async function conectarA(pc) {
   clearInterval(comprobarT);
@@ -1270,7 +1270,8 @@ function pintarInicio() {
   const cont = $("listaPCs"); cont.innerHTML = "";
   if (!PCS.length) {
     const v = document.createElement("div"); v.className = "nota vacioPCs";
-    v.textContent = "Todavía no hay ningún ordenador. Pulsa «Añadir ordenador» y escribe la IP y la clave que salen en la ventana de Mando PC.";
+    v.textContent = ENCONTRADOS.length ? "Toca tu ordenador para conectarte:"
+      : "Buscando ordenadores con Mando PC en tu Wi-Fi… Si no sale, pulsa «Añadir ordenador» y escribe la IP y la clave.";
     cont.appendChild(v);
   }
   PCS.forEach((pc) => {
@@ -1298,6 +1299,47 @@ function pintarInicio() {
     }
     t.append(e); cont.appendChild(t);
   });
+  // Ordenadores con Mando PC encontrados en tu Wi-Fi que aún no están en la lista: un toque y listo
+  ENCONTRADOS.filter((f) => !conocidoDe(f)).forEach((f) => {
+    const t = document.createElement("div"); t.className = "tarjetaPC encendido";
+    const b = document.createElement("button"); b.className = "entrarPC";
+    b.innerHTML = '<span class="icoPC">' + svg("monitor") + '</span><span class="datosPC"><b></b><small></small><em></em></span>';
+    b.querySelector("b").textContent = f.nombre;
+    b.querySelector("small").textContent = "Encontrado en tu Wi-Fi";
+    b.querySelector("em").innerHTML = '<i class="led"></i>Toca para conectar';
+    b.onclick = () => { vibrar(); anadirEncontrado(f); };
+    t.append(b); cont.appendChild(t);
+  });
+}
+
+// ---- Buscar ordenadores solos (la app pregunta por el Wi-Fi) ----
+var ENCONTRADOS = [];
+var APPX = window.AndroidApp || null;
+function conocidoDe(f) {
+  return PCS.find((p) => (f.bt && p.bt && p.bt.toUpperCase() === String(f.bt).toUpperCase()) ||
+    (p.host && p.host.split(":")[0] === f.ip) || p.nombre === f.nombre);
+}
+window.__encontrados = (lista) => {
+  ENCONTRADOS = (lista || []).filter((f) => f && f.ip);
+  let cambio = false;
+  for (const f of ENCONTRADOS) {          // si ya lo tenías, poner al día su IP, Bluetooth y clave
+    const p = conocidoDe(f); if (!p) continue;
+    const host = f.ip + ":" + (f.puerto || PUERTO_DEF);
+    if (p.host !== host) { p.host = host; cambio = true; }
+    if (f.bt && !/^[0:]+$/.test(f.bt) && !p.bt) { p.bt = f.bt; p.btNombre = f.nombre; cambio = true; }
+    if (f.mac && !p.mac) { p.mac = f.mac; cambio = true; }
+    if (f.clave && !p.clave) { p.clave = f.clave; cambio = true; }
+  }
+  if (cambio) { guardarPCS(); comprobarTodos(); }
+  if (document.body.classList.contains("enInicio")) pintarInicio();
+};
+function buscarPCs() { if (APPX && APPX.buscar && !document.hidden) APPX.buscar(); }
+function anadirEncontrado(f) {
+  const pc = { id: Date.now(), nombre: f.nombre, host: f.ip + ":" + (f.puerto || PUERTO_DEF), clave: f.clave || "",
+    bt: f.bt && !/^[0:]+$/.test(f.bt) ? f.bt : "", btNombre: f.nombre, mac: f.mac || "", btCanal: f.canal || 0 };
+  PCS.push(pc); guardarPCS();
+  conectarA(pc);                           // sin clave, la propia conexión te la pide
+  if (pc.clave) orden({ a: "recibida" });  // el PC deja de dar la clave a otros móviles
 }
 async function comprobar(pc) {
   if (!pc.host) { if (ESTADO_PC[pc.id] !== "bt") { ESTADO_PC[pc.id] = "bt"; pintarInicio(); } return; }
