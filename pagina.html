@@ -1,0 +1,1394 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0d10">
+<title>Mando PC</title>
+<style>
+  /* Estilo minimalista: fondo oscuro, botones planos, un solo color de acento */
+  :root { --fondo: #0b0d10; --sup: #16191d; --sup2: #23272d; --texto: #e6e8eb; --suave: #8b929a; --acento: #9d5cff; --borde: #9d5cff; --tinte: rgba(157, 92, 255, .22); --brillo: 0 0 7px rgba(157, 92, 255, .45); --bordeSuave: rgba(157, 92, 255, .45); --brilloIn: rgba(157, 92, 255, .08); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
+  body { display: flex; flex-direction: column; height: 100dvh; }
+
+  /* ---- Pantalla del PC: siempre visible arriba ---- */
+  #arriba { flex: 0 0 var(--alto, 45%); display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 0; min-height: 0; }
+  #visor { flex: 1; min-height: 0; overflow: auto; border-radius: 10px; background: #000; position: relative; display: flex; }
+  #pantallaImg { display: block; width: 100%; height: auto; flex: none; margin: auto; }
+  #visor .aviso { margin: auto; }
+  #cursor { position: absolute; left: 0; top: 0; width: 18px; height: 26px; pointer-events: none; display: none;
+    filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); z-index: 2; }
+  #visor .aviso { color: var(--suave); padding: 20px; text-align: center; font-size: 14px; }
+  .punto { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+    border: 2px solid var(--acento); pointer-events: none; animation: desaparece .5s forwards; }
+  @keyframes desaparece { to { opacity: 0; transform: scale(1.8); } }
+  #aviso { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); background: var(--acento); color: var(--sobreNeon, #fff); box-shadow: 0 0 14px var(--acento);
+    padding: 8px 14px; border-radius: 10px; font-size: 15px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 9; max-width: 90%; text-align: center; }
+  #estado { font-size: 11px; text-align: center; color: var(--suave); height: 14px; }
+  #estado.mal { color: #f87171; }
+
+  /* ---- Controles abajo ---- */
+  header { display: flex; margin: 4px 8px 8px; padding: 3px; background: var(--sup); border-radius: 11px; border: 1px solid var(--borde); box-shadow: var(--brillo); }
+  .pestana { flex: 1; padding: 10px 2px; font-size: 15px; font-weight: 500; border: 0; border-radius: 8px;
+    background: transparent; color: var(--suave); }
+  .pestana.activa { background: var(--sup2); color: var(--texto); }
+  main { flex: 1; display: flex; flex-direction: column; min-height: 0; padding: 0 8px 8px; }
+  .vista { display: none; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+  .vista.activa { display: flex; }
+  /* Touchpad: un solo cuadro con la rueda a la derecha y los botones abajo, como un portátil */
+  #touchpad { flex: 1; min-height: 140px; display: flex; flex-direction: column; border: 1px solid var(--borde);
+    border-radius: 18px; background: #111316; overflow: hidden; box-shadow: var(--brillo), inset 0 0 12px var(--brilloIn); }
+  #tpArriba { flex: 1; display: flex; min-height: 0; }
+  #panel { flex: 1; touch-action: none; display: flex; align-items: center; justify-content: center;
+    color: #4b525a; font-size: 13px; text-align: center; padding: 8px; }
+  #panel.seleccionando { background: var(--tinte); color: var(--texto); }
+  #botones { display: flex; height: 54px; border-top: 1px solid var(--bordeSuave); background: #15181c; }
+  #botones button { flex: 1; border: 0; background: transparent; color: var(--texto); font-size: 15px; font-weight: 500;
+    touch-action: none; }
+  #botones button + button { border-left: 1px solid var(--bordeSuave); }
+  #botones button.pulsado { background: var(--tinte); color: #fff; box-shadow: inset 0 0 16px var(--borde); }
+  #recientes button { display: flex; align-items: center; gap: 10px; justify-content: flex-start; padding: 0 12px;
+    white-space: nowrap; overflow: hidden; }
+  #recientes .letra { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--sup2); color: var(--texto);
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
+  #recientes .nom { overflow: hidden; text-overflow: ellipsis; }
+  #recientes .vacio { color: var(--suave); font-size: 13px; grid-column: 1 / -1; text-align: center; padding: 6px; }
+  #rueda { width: 52px; border-left: 1px solid var(--bordeSuave); touch-action: none;
+    display: flex; align-items: center; justify-content: center; color: #4b525a; }
+  .fila { display: grid; gap: 6px; grid-template-columns: repeat(var(--n, 2), 1fr); }
+  button.b { min-height: 50px; font-size: 15px; font-weight: 500; border: 1px solid var(--borde); border-radius: 10px;
+    background: var(--sup); color: var(--texto); padding: 4px; touch-action: manipulation; box-shadow: var(--brillo); }
+  button.b:active { background: var(--sup2); transform: scale(0.97); }
+  button.azul, button.verde { background: var(--acento); color: var(--sobreNeon, #fff); }
+  button.on { background: #b45309 !important; color: #fff !important; }
+  .ajuste { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--suave); }
+  .ajuste span { flex: 1; }
+  .ajuste b { color: var(--texto); font-weight: 600; }
+  .ajuste button.b { min-height: 44px; min-width: 44px; font-size: 13px; white-space: nowrap; padding: 4px 8px; }
+  .ajuste span { white-space: nowrap; }
+  textarea { width: 100%; min-height: 50px; font-size: 17px; padding: 10px; border-radius: 10px;
+    border: 1px solid var(--borde); background: #111316; color: var(--texto); resize: none; font-family: inherit; box-shadow: var(--brillo); }
+  textarea:focus { outline: none; border-color: var(--acento); }
+  label.chk { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--suave); }
+  label.chk input { width: 22px; height: 22px; accent-color: var(--acento); }
+  .scroll { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+  /* Atajos con símbolos */
+  .grupo { display: grid; gap: 6px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  button.ico { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    min-height: 64px; padding: 6px 2px; }
+  button.ico svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; }
+  button.ico span { font-size: 11px; color: var(--suave); line-height: 1.1; }
+  button.ico.on span { color: #fff; }
+  .escribir { display: flex; gap: 6px; }
+  .escribir textarea { flex: 1; min-height: 110px; }
+  .escribirBotones { display: flex; flex-direction: column; gap: 6px; width: 64px; }
+  .escribirBotones button.ico { flex: 1; min-height: 50px; }
+  button.ico.enviar { background: var(--acento); color: var(--sobreNeon, #fff); }
+  button.ico.enviar span { color: inherit; opacity: .85; }
+  button.ico.activo { background: var(--sup2); color: var(--acento); box-shadow: inset 0 0 0 1px var(--acento); }
+  button.ico svg text { font: 600 8px system-ui, sans-serif; fill: currentColor; stroke: none; }
+  .sensib { display: flex; align-items: center; gap: 8px; }
+  .sensib button.ico { width: 64px; min-height: 52px; }
+  #velPuntos { flex: 1; display: flex; justify-content: center; gap: 8px; }
+  #velPuntos i { width: 12px; height: 12px; border-radius: 50%; background: var(--sup2); }
+  #velPuntos i.si { background: var(--borde); box-shadow: var(--brillo); }
+  h3 { margin: 10px 0 2px; font-size: 12px; color: var(--suave); font-weight: 500; }
+  #pedirClave { display: none; flex-direction: column; gap: 12px; padding: 24px; font-size: 16px; }
+  #pedirClave input { font-size: 24px; padding: 12px; border-radius: 10px; border: 1px solid var(--borde);
+    background: var(--sup); color: var(--texto); text-align: center; }
+  /* ---- Ajustes ---- */
+  #abrirAjustes { flex: none; width: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
+  #abrirAjustes svg, .hojaCab button svg, .fila-orden svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .hoja { position: fixed; inset: 0; z-index: 8; background: var(--fondo); display: flex; flex-direction: column; }
+  .hoja[hidden] { display: none; }
+  .hojaCab { display: flex; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--bordeSuave); }
+  .hojaCab h2 { flex: 1; margin: 0; font-size: 19px; font-weight: 600; }
+  .hojaCab button { width: 48px; height: 48px; border: 0; background: transparent; color: var(--texto); display: flex; align-items: center; justify-content: center; }
+  .hojaCuerpo { flex: 1; overflow-y: auto; padding: 4px 14px 30px; }
+  .hojaCuerpo h3 { margin: 22px 0 8px; font-size: 13px; color: var(--borde); text-transform: uppercase; letter-spacing: .06em; }
+  .opcion { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
+  .opcion > span { font-size: 15px; }
+  .seg { display: flex; background: var(--sup); border: 1px solid var(--bordeSuave); border-radius: 10px; padding: 3px; gap: 3px; }
+  .seg button { flex: 1; min-height: 42px; border: 0; border-radius: 8px; background: transparent; color: var(--suave); font-size: 14px; }
+  .seg button.si { background: var(--borde); color: var(--sobreNeon, #fff); font-weight: 600; box-shadow: var(--brillo); }
+  .colores { display: flex; flex-wrap: wrap; gap: 10px; }
+  .colores button { width: 42px; height: 42px; border-radius: 50%; border: 3px solid var(--fondo); outline: 2px solid transparent; }
+  .colores button.si { outline-color: #fff; }
+  .fila-orden { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--sup2); }
+  .fila-orden .ic { width: 22px; color: var(--suave); display: flex; }
+  .fila-orden .tx { flex: 1; font-size: 15px; }
+  .fila-orden.oculto .tx, .fila-orden.oculto .ic { opacity: .35; }
+  .fila-orden button { width: 44px; height: 40px; border: 1px solid var(--bordeSuave); border-radius: 8px; background: var(--sup); color: var(--texto); display: flex; align-items: center; justify-content: center; }
+  .fila-orden button:disabled { opacity: .25; }
+  .nota { font-size: 13px; color: var(--suave); line-height: 1.5; }
+  button.restablecer { width: 100%; margin-top: 24px; min-height: 50px; border-radius: 10px; border: 1px solid #f87171; background: transparent; color: #f87171; font-size: 15px; }
+  button.restablecer.on { background: #b45309; border-color: #b45309; color: #fff; }
+  /* Botones grandes */
+  body.grande button.ico { min-height: 80px; }
+  body.grande button.ico svg { width: 32px; height: 32px; }
+  body.grande button.ico span { font-size: 13px; }
+  body.grande .grupo { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  body.grande #botones { height: 66px; }
+  body.grande .pestana { font-size: 17px; padding: 13px 2px; }
+  /* ---- Inicio: elegir ordenador ---- */
+  #inicio { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #inicio[hidden] { display: none; }
+  .inicioCab { display: flex; align-items: center; padding: 22px 16px 6px; }
+  .inicioCab h1 { flex: 1; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+  .inicioCab button { width: 48px; height: 48px; border: 1px solid var(--borde); border-radius: 12px; background: var(--sup);
+    color: var(--texto); box-shadow: var(--brillo); display: flex; align-items: center; justify-content: center; }
+  .inicioCab button svg, #irInicio svg, .editarPC svg, .icoPC svg, #anadirPC svg { width: 24px; height: 24px; fill: none;
+    stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .inicioSub { padding: 0 16px 14px; color: var(--suave); font-size: 14px; }
+  #listaPCs { flex: 1; overflow-y: auto; padding: 4px 16px 10px; display: flex; flex-direction: column; gap: 12px; }
+  .tarjetaPC { display: flex; border: 1px solid var(--bordeSuave); border-radius: 18px; background: var(--sup); overflow: hidden; }
+  .tarjetaPC.encendido { border-color: var(--borde); box-shadow: var(--brillo), inset 0 0 14px var(--brilloIn); }
+  .entrarPC { flex: 1; display: flex; align-items: center; gap: 14px; padding: 16px; border: 0; background: transparent;
+    color: var(--texto); text-align: left; min-height: 92px; }
+  .icoPC { width: 54px; height: 54px; flex: none; border-radius: 14px; background: var(--sup2); color: var(--suave);
+    display: flex; align-items: center; justify-content: center; }
+  .icoPC svg { width: 30px; height: 30px; }
+  .encendido .icoPC { color: var(--borde); filter: drop-shadow(0 0 6px var(--borde)); }
+  .datosPC { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .datosPC b { font-size: 18px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .datosPC small { font-size: 12px; color: var(--suave); }
+  .datosPC em { font-style: normal; font-size: 13px; color: var(--suave); display: flex; align-items: center; gap: 7px; }
+  .led { width: 10px; height: 10px; border-radius: 50%; background: #3a3f46; flex: none; }
+  .encendido .led { background: var(--borde); box-shadow: 0 0 8px var(--borde), 0 0 2px #fff; }
+  .encendido .datosPC em { color: var(--texto); }
+  .encenderPC { color: var(--borde) !important; }
+  .editarPC { width: 60px; border: 0; border-left: 1px solid var(--bordeSuave); background: transparent; color: var(--suave);
+    display: flex; align-items: center; justify-content: center; }
+  #anadirPC { margin: 6px 16px 10px; min-height: 58px; border: 1.5px dashed var(--borde); border-radius: 16px; background: transparent;
+    color: var(--texto); font-size: 16px; display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .pieInicio { padding: 0 16px 18px; font-size: 12px; color: var(--suave); text-align: center; line-height: 1.5; }
+  .vacioPCs { text-align: center; padding: 30px 10px; }
+  #irInicio { flex: none; width: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
+  .campo { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; font-size: 15px; }
+  .campo input { font-size: 18px; padding: 13px 12px; border-radius: 10px; border: 1px solid var(--bordeSuave); background: var(--sup); color: var(--texto); }
+  .campo input:focus { outline: none; border-color: var(--borde); box-shadow: var(--brillo); }
+  .campo small { color: var(--suave); font-size: 12px; }
+  button.guardarPC { width: 100%; margin-top: 18px; min-height: 54px; border-radius: 12px; border: 0; background: var(--borde);
+    color: var(--sobreNeon, #fff); font-size: 16px; font-weight: 600; box-shadow: var(--brillo); }
+  #pedirClave button.volver { background: transparent; border: 1px solid var(--bordeSuave); color: var(--texto); }
+  /* Al tocar: el botón se ilumina con el color del neón */
+  button { transition: background-color .25s, box-shadow .25s, color .25s, border-color .25s; }
+  button.brilla, button.b:active { background-color: var(--tinte) !important; border-color: var(--borde) !important; color: #fff !important;
+    box-shadow: 0 0 16px var(--borde), inset 0 0 12px var(--tinte) !important; transition: none; }
+  button.brilla span, button.b:active span { color: #fff !important; }
+  #touchpad { transition: box-shadow .3s; }
+  #touchpad.brilla { box-shadow: 0 0 20px var(--borde), inset 0 0 30px var(--tinte); transition: none; }
+  .punto { box-shadow: 0 0 10px var(--acento), inset 0 0 6px var(--acento); }
+  .btElegido { display: flex; align-items: center; gap: 8px; }
+  .btElegido span { flex: 1; font-size: 16px; padding: 12px; border-radius: 10px; border: 1px solid var(--bordeSuave); background: var(--sup); }
+  .btElegido button, #pcBtLista button { min-height: 46px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--borde);
+    background: var(--sup); color: var(--texto); font-size: 15px; box-shadow: var(--brillo); }
+  #pcBtLista { display: flex; flex-direction: column; gap: 6px; }
+  #pcBtLista button { text-align: left; }
+  #pcBtLista button small { display: block; color: var(--suave); font-size: 11px; }
+</style>
+</head>
+<body>
+
+<!-- ===== INICIO: elegir ordenador ===== -->
+<section id="inicio" hidden>
+  <div class="inicioCab"><h1>Mis ordenadores</h1><button id="ajustesInicio" aria-label="Ajustes"></button></div>
+  <div class="inicioSub">Toca uno para conectarte</div>
+  <div id="listaPCs"></div>
+  <button id="anadirPC"></button>
+  <div class="pieInicio">El ordenador tiene que tener abierto Mando PC y estar en el mismo Wi-Fi que el móvil.</div>
+</section>
+
+<div id="formPC" class="hoja" hidden>
+  <div class="hojaCab"><h2 id="tituloFormPC">Añadir ordenador</h2><button id="cerrarFormPC" aria-label="Cerrar"></button></div>
+  <div class="hojaCuerpo">
+    <label class="campo">Nombre<input id="pcNombre" placeholder="Por ejemplo: PC del salón" autocomplete="off"></label>
+    <div class="campo">Bluetooth (en casa)
+      <div class="btElegido"><span id="pcBtNombre">Ninguno</span><button id="pcBtElegir">Elegir</button><button id="pcBtQuitar" hidden>Quitar</button></div>
+      <div id="pcBtLista"></div>
+      <small id="pcBtNota">El ordenador tiene que estar emparejado con el móvil (Ajustes del móvil → Bluetooth).</small></div>
+    <label class="campo">Dirección IP (Wi-Fi o desde fuera)<input id="pcHost" placeholder="192.168.1.35" inputmode="decimal" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <small>Sale en la ventana de Mando PC del ordenador. Si pones Bluetooth e IP, la app usa el Bluetooth cuando estás cerca y la IP cuando no.</small></label>
+    <label class="campo">Clave<input id="pcClave" placeholder="6 letras o números" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <div class="nota" id="pcMac"></div>
+    <button class="guardarPC" id="guardarPC">Guardar</button>
+    <button class="restablecer" id="quitarPC" hidden>Quitar de la lista</button>
+  </div>
+</div>
+
+<div id="pedirClave">
+  <p>Escribe la clave que aparece en la ventana del ordenador (6 letras/números):</p>
+  <input id="claveInput" autocomplete="off" autocapitalize="none" spellcheck="false">
+  <button class="b azul" id="claveOk">Entrar</button>
+  <button class="b volver" id="claveVolver">Volver a mis ordenadores</button>
+</div>
+
+<div id="aviso"></div>
+
+<!-- ===== PANTALLA DEL PC (siempre visible) ===== -->
+<section id="arriba">
+  <div id="visor"><div class="aviso" id="avisoPantalla">Cargando la pantalla del ordenador…</div>
+    <img id="pantallaImg" alt="">
+    <svg id="cursor" viewBox="0 0 12 20"><path d="M0 0V17L4 13L7 20L10 19L7 12H12Z" fill="#fff" stroke="#000" stroke-width="1"/></svg></div>
+  <div id="estado">Conectando…</div>
+</section>
+
+<header id="cabecera">
+  <button id="irInicio" aria-label="Mis ordenadores"></button>
+  <button class="pestana activa" data-v="raton">Ratón</button>
+  <button class="pestana" data-v="teclado">Teclado</button>
+  <button class="pestana" data-v="atajos">Atajos</button>
+  <button id="abrirAjustes" aria-label="Ajustes"></button>
+</header>
+
+<div id="ajustes" class="hoja" hidden>
+  <div class="hojaCab"><h2>Ajustes</h2><button id="cerrarAjustes" aria-label="Cerrar"></button></div>
+  <div class="hojaCuerpo" id="ajustesCuerpo"></div>
+</div>
+
+<main id="principal">
+  <!-- ===== RATON ===== -->
+  <section class="vista activa" id="v-raton">
+    <div id="touchpad">
+      <div id="tpArriba">
+        <div id="panel">Desliza: mover · Toca: clic<br>Dedo quieto y desliza: arrastrar o seleccionar<br>Dos dedos: desplazar</div>
+        <div id="rueda" title="Desplazar"><svg width="14" height="56" viewBox="0 0 14 56" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8L7 3L12 8M7 14V42M2 48L7 53L12 48"/></svg></div>
+      </div>
+      <div id="botones">
+        <button data-boton="izquierdo">Izq.</button>
+        <button data-boton="derecho">Dcho.</button>
+      </div>
+    </div>
+    <div class="fila" style="--n:2" id="recientes"></div>
+  </section>
+
+  <!-- ===== TECLADO ===== -->
+  <section class="vista" id="v-teclado">
+    <div class="scroll">
+      <div class="escribir">
+        <textarea id="texto" rows="2" placeholder="Escribe o dicta aquí"></textarea>
+        <div class="escribirBotones">
+          <button class="b ico enviar" id="enviarTexto" aria-label="Enviar texto"></button>
+          <button class="b ico" id="conIntro" aria-label="Pulsar Intro después"></button>
+        </div>
+      </div>
+      <div id="iconosTeclado"></div>
+    </div>
+  </section>
+
+  <!-- ===== ATAJOS ===== -->
+  <section class="vista" id="v-atajos">
+    <div class="scroll">
+      <div id="iconos"></div>
+      <h3 id="tituloSensib">Sensibilidad del ratón</h3>
+      <div class="sensib" id="sensib">
+        <button class="b ico" id="velMenos" aria-label="Menos sensible"></button>
+        <div id="velPuntos"></div>
+        <button class="b ico" id="velMas" aria-label="Más sensible"></button>
+      </div>
+      <div id="datosEncender" style="font-size:13px;color:var(--suave);line-height:1.5;margin-top:6px"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---- Lista de atajos: [texto del botón, teclas]  (se puede cambiar) ----
+// Símbolos (dibujos de líneas, como los iconos de Windows)
+const ICONO = {
+  zoomMas: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6M11 8v6"/>',
+  zoomMenos: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 11h6"/>',
+  cerrar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 9l6 6M15 9l-6 6"/>',
+  minimizar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 15h8"/>',
+  escritorio: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  buscar: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>',
+  deshacer: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>',
+  guardar: '<path d="M6 3h10l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>',
+  volMenos: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 12h4"/>',
+  play: '<path d="M4 6v12l8-6z"/><path d="M16 6v12M20 6v12"/>',
+  volMas: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 12h4M19 10v4"/>',
+  silencio: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 10l4 4M21 10l-4 4"/>',
+  bloquear: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  suspender: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  reiniciar: '<path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/>',
+  apagar: '<path d="M12 3v9"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/>',
+  menos: '<path d="M6 12h12"/>',
+  sonido: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>',
+  enviar: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>',
+  copiar: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  pegar: '<path d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2" width="6" height="4" rx="1"/>',
+  cortar: '<circle cx="6" cy="18" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8 16L18 4M16 16L6 4"/>',
+  borrar: '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M12 9l6 6M18 9l-6 6"/>',
+  rehacer: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>',
+  buscarTexto: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5M8 9h6M8 13h4"/>',
+  emoji: '<circle cx="12" cy="12" r="9"/><path d="M8 14a5 5 0 0 0 8 0"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="2.6"/>',
+  atras: '<circle cx="12" cy="12" r="9"/><path d="M13 8l-4 4 4 4"/>',
+  nuevaPestana: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M12 13v5M9.5 15.5h5"/>',
+  cerrarPestana: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M10 13l4 4M14 13l-4 4"/>',
+  arriba: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  abajo: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  izquierda: '<path d="M19 12H5M11 6l-6 6 6 6"/>',
+  derecha: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  esc: '<rect x="2" y="6" width="20" height="12" rx="3"/><text x="12" y="15" text-anchor="middle">Esc</text>',
+  tab: '<path d="M3 12h14M13 8l4 4-4 4M21 6v12"/>',
+  intro: '<path d="M20 5v7a3 3 0 0 1-3 3H5M9 11l-4 4 4 4"/>',
+  espacio: '<path d="M4 10v4h16v-4"/>',
+  supr: '<path d="M3 5h12l6 7-6 7H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/><path d="M6 9l6 6M12 9l-6 6"/>',
+  mas: '<path d="M6 12h12M12 6v12"/>',
+};
+// [símbolo, texto pequeño, qué hace]. "teclas" = combinación; "!" = orden del PC; "?" = pide confirmar
+const GRUPOS = [
+  ["Imagen y sonido", [["zoomMas", "Ampliar", "zoom+"], ["zoomMenos", "Quitar zoom", "zoom-"], ["sonido", "Sonido: sí", "sonido"]]],
+  ["Ordenador", [
+    ["cerrar", "Cerrar", "alt+f4"], ["minimizar", "Minimizar", "win+abajo"],
+    ["escritorio", "Escritorio", "win+d"], ["buscar", "Buscar", "win"],
+    ["deshacer", "Deshacer", "ctrl+z"], ["guardar", "Guardar", "ctrl+s"],
+  ]],
+  ["Música", [["volMenos", "Bajar", "volmenos"], ["play", "Play", "play"], ["volMas", "Subir", "volmas"], ["silencio", "Silencio", "silencio"]]],
+  ["Energía", [["bloquear", "Bloquear", "!bloquear"], ["suspender", "Suspender", "?suspender"],
+               ["reiniciar", "Reiniciar", "?reiniciar"], ["apagar", "Apagar", "?apagar"]]],
+];
+
+// ---------------------------------------------------------------------
+// Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
+const VERSION_PAGINA = 2;
+let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
+const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
+if (desdeUrl) history.replaceState(null, "", location.pathname);
+
+const $ = (id) => document.getElementById(id);
+const estado = $("estado");
+
+// ---- Ajustes (se guardan en el móvil) ----
+const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
+  recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [] };
+let AJ;
+try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
+catch (e) { AJ = Object.assign({}, AJ_DEF); }
+if (!localStorage.getItem("ajustes")) {                 // traer lo que ya tenías guardado antes
+  if (localStorage.getItem("sonido") === "no") AJ.sonido = false;
+  const v = parseInt(localStorage.getItem("vel")); if (v >= 1 && v <= 6) AJ.vel = v;
+}
+function guardarAJ() { localStorage.setItem("ajustes", JSON.stringify(AJ)); }
+function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].join(", "); }
+function aplicarAJ() {
+  const st = document.documentElement.style, rgb = hexRgb(AJ.neon);
+  const fuerza = [0, 7, 14][AJ.brillo], op = [0, .45, .75][AJ.brillo];
+  st.setProperty("--borde", AJ.neon);
+  st.setProperty("--acento", AJ.neon);
+  st.setProperty("--tinte", "rgba(" + rgb + ", .22)");
+  const [r, g, b] = rgb.split(", ").map(Number);   // en colores claros, letra oscura para que se lea
+  st.setProperty("--sobreNeon", 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#0b0d10" : "#fff");
+  st.setProperty("--brillo", AJ.brillo ? "0 0 " + fuerza + "px rgba(" + rgb + ", " + op + ")" : "none");
+  st.setProperty("--bordeSuave", "rgba(" + rgb + ", .45)");
+  st.setProperty("--brilloIn", "rgba(" + rgb + ", " + [0, .08, .16][AJ.brillo] + ")");
+  document.body.classList.toggle("grande", AJ.grande);
+  document.body.style.setProperty("--alto", AJ.alto + "%");
+  $("botones").style.display = AJ.botonesClic ? "" : "none";
+  $("recientes").style.display = AJ.recientes ? "" : "none";
+  requestAnimationFrame(() => { if (typeof pintarCursor === "function") pintarCursor(); });
+}
+
+// Sonido de clic de ratón real: un "clac" seco al pulsar y otro más suave al soltar.
+// Se genera en el móvil con ruido muy corto filtrado (no hace falta ningún archivo).
+let audio = null, ruido = null;
+function chasquido(t, tono, volumen) {
+  const fuente = audio.createBufferSource();
+  fuente.buffer = ruido;
+  const banda = audio.createBiquadFilter();
+  banda.type = "bandpass"; banda.frequency.value = tono; banda.Q.value = 1.4;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(volumen, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);   // dura ~12 ms
+  fuente.connect(banda); banda.connect(g); g.connect(audio.destination);
+  fuente.start(t); fuente.stop(t + 0.02);
+  // pequeño "cuerpo" grave, como la carcasa del ratón
+  const o = audio.createOscillator(), go = audio.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(tono / 9, t);
+  go.gain.setValueAtTime(volumen * 0.35, t);
+  go.gain.exponentialRampToValueAtTime(0.0001, t + 0.015);
+  o.connect(go); go.connect(audio.destination);
+  o.start(t); o.stop(t + 0.02);
+}
+function sonarClic(tipo = "clic") {
+  if (!AJ.sonido) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+    if (!ruido) {
+      ruido = audio.createBuffer(1, Math.floor(audio.sampleRate * 0.02), audio.sampleRate);
+      const d = ruido.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    const t = audio.currentTime + 0.005;
+    if (tipo !== "arriba") chasquido(t, 2600, 0.4 * AJ.volumen);                                  // pulsar
+    if (tipo !== "abajo") chasquido(t + (tipo === "clic" ? 0.065 : 0), 3400, 0.22 * AJ.volumen);   // soltar
+  } catch (e) {}
+}
+const APP = window.Android || null;   // dentro de la app de Android hay funciones extra (vibrar, encender el PC)
+function vibrarMs(ms) { if (!AJ.vibrar) return; if (APP && APP.vibrar) APP.vibrar(ms); else if (navigator.vibrate) navigator.vibrate(ms); }
+function vibrar() { vibrarMs(12); }
+// Para los clics de verdad: vibra y suena como un ratón
+function clicConSonido(tipo) { vibrar(); sonarClic(tipo); }
+// Iluminar un instante lo que tocas con el color del neón
+function iluminar(el) {
+  if (!el) return;
+  el.classList.add("brilla");
+  clearTimeout(el._brilla);
+  el._brilla = setTimeout(() => el.classList.remove("brilla"), 220);
+}
+document.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest && e.target.closest("button");
+  if (b && !b.closest(".colores") && !b.disabled) iluminar(b);
+}, true);
+
+function ponerConectado() {
+  estado.textContent = "● Conectado" + (pcActual ? " a " + pcActual.nombre : "") + (via === "bt" ? " · Bluetooth" : "");
+  estado.className = "";
+}
+// ---- Bluetooth: la app de Android hace de puente (AndroidBT); la página habla con él con mensajes ----
+const BTN = window.AndroidBT || null;
+let via = "ip";                       // "ip" (Wi-Fi o Internet) o "bt" (Bluetooth)
+const BT = { pend: new Map(), n: 0, ws: null, esperaCon: null, esperaPermiso: null };
+window.__bt = {
+  r(cab, cuerpo) {
+    let h; try { h = JSON.parse(cab); } catch (e) { return; }
+    if (h.i == null) { if (BT.ws && BT.ws.onmessage) BT.ws.onmessage({ data: cuerpo }); return; }
+    const f = BT.pend.get(h.i); if (f) { BT.pend.delete(h.i); f(h, cuerpo); }
+  },
+  ev(tipo, info) {
+    if (tipo === "permiso") { const f = BT.esperaPermiso; BT.esperaPermiso = null; if (f) f(info === "si"); return; }
+    if (tipo === "conectado" || tipo === "error") { const f = BT.esperaCon; BT.esperaCon = null; if (f) f(tipo === "conectado" ? "" : info); return; }
+    if (tipo === "cerrado") btCerrado();
+  },
+};
+function btPedir(r, d, ms = 10000) {
+  return new Promise((ok) => {
+    const i = ++BT.n;
+    const t = setTimeout(() => { BT.pend.delete(i); ok(null); }, ms);
+    BT.pend.set(i, (h, c) => { clearTimeout(t); ok({ h, c }); });
+    if (!BTN || !BTN.enviar(JSON.stringify({ i, r, d }))) { clearTimeout(t); BT.pend.delete(i); ok(null); }
+  });
+}
+function btConectar(pc) {
+  return new Promise((ok) => {
+    BT.esperaCon = ok;
+    setTimeout(() => { if (BT.esperaCon === ok) { BT.esperaCon = null; ok("lejos"); } }, 25000);
+    BTN.conectar(pc.bt, pc.btCanal || 0);
+  });
+}
+function btPermiso() { return new Promise((ok) => { BT.esperaPermiso = ok; BTN.pedirPermiso(); }); }
+function btCerrado() {
+  if (via !== "bt" || !pcActual || document.body.classList.contains("enInicio")) return;
+  const pc = pcActual;
+  wsListo = false;
+  estado.textContent = "Se perdió el Bluetooth. Reconectando…"; estado.className = "mal";
+  setTimeout(() => { if (pcActual === pc) conectarA(pc); }, 1200);
+}
+const MSG_BT = { apagado: "El Bluetooth del móvil está apagado", permiso: "Falta el permiso de Bluetooth",
+  no: "Este móvil no tiene Bluetooth", lejos: "No encuentro el ordenador por Bluetooth" };
+async function orden(datos) {
+  if (!clave) return null;
+  datos.k = clave;
+  const g = gen;
+  if (via === "bt") {
+    const res = await btPedir("orden", datos);
+    if (g !== gen) return null;
+    if (!res) { estado.textContent = "Sin conexión con " + (pcActual ? pcActual.nombre : "el ordenador"); estado.className = "mal"; return null; }
+    if (res.h.e === 403) { pedirClave(); return null; }
+    ponerConectado();
+    try { return JSON.parse(res.c); } catch (e) { return null; }
+  }
+  try {
+    const r = await fetch(base + "/orden", { method: "POST", body: JSON.stringify(datos) });
+    if (g !== gen) return null;                 // ya te has cambiado de ordenador
+    if (r.status === 403) { pedirClave(); return null; }
+    const j = await r.json();
+    ponerConectado();
+    return j;
+  } catch (e) {
+    if (g !== gen) return null;
+    estado.textContent = "Sin conexión con " + (pcActual ? pcActual.nombre : "el ordenador"); estado.className = "mal";
+    return null;
+  }
+}
+
+function pedirClave() {
+  clave = "";
+  $("claveInput").value = "";
+  $("pedirClave").style.display = "flex";
+  $("arriba").style.display = "none";
+  $("cabecera").style.display = "none";
+  $("principal").style.display = "none";
+  estado.textContent = "";
+}
+$("claveOk").onclick = () => {
+  if (!pcActual) return;
+  pcActual.clave = $("claveInput").value.trim().toLowerCase();
+  guardarPCS();
+  $("pedirClave").style.display = "none";
+  conectarA(pcActual);
+};
+$("claveVolver").onclick = () => { if (history.state && history.state.mando) history.back(); else mostrarInicio(); };
+
+// ---- Pestañas ----
+let vistaActual = "raton";
+document.querySelectorAll(".pestana").forEach((p) => {
+  p.onclick = () => {
+    document.querySelectorAll(".pestana").forEach((x) => x.classList.toggle("activa", x === p));
+    document.querySelectorAll(".vista").forEach((v) => v.classList.toggle("activa", v.id === "v-" + p.dataset.v));
+    vistaActual = p.dataset.v;
+  };
+});
+
+// ---- Botones simples ----
+document.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => { vibrar(); orden({ a: b.dataset.a }); });
+
+const svg = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONO[k] + "</svg>";
+function botonIcono(icono, texto, accion) {
+  const b = document.createElement("button");
+  b.className = "b ico";
+  if (accion === "sonido" && !AJ.sonido) { icono = "silencio"; texto = "Sonido: no"; }
+  b.innerHTML = svg(icono) + "<span></span>";
+  b.querySelector("span").textContent = texto;
+  b.setAttribute("aria-label", texto);
+  let armado = null;
+  b.onclick = async () => {
+    vibrar();
+    if (accion === "zoom+") return ponerZoom(zoom + 0.5);
+    if (accion === "zoom-") return ponerZoom(1);
+    if (accion === "sonido") {
+      AJ.sonido = !AJ.sonido; guardarAJ();
+      b.innerHTML = svg(AJ.sonido ? "sonido" : "silencio") + "<span></span>";
+      b.querySelector("span").textContent = "Sonido: " + (AJ.sonido ? "sí" : "no");
+      if (AJ.sonido) sonarClic();   // así oyes cómo suena
+      return;
+    }
+    if (accion.startsWith("?")) {               // apagar, reiniciar, suspender: tocar dos veces
+      const lbl = b.querySelector("span");
+      if (!armado) {
+        lbl.textContent = "¿Seguro?"; b.classList.add("on");
+        armado = setTimeout(() => { armado = null; lbl.textContent = texto; b.classList.remove("on"); }, 4000);
+        return;
+      }
+      clearTimeout(armado); armado = null; b.classList.remove("on"); lbl.textContent = texto;
+      return orden({ a: accion.slice(1) });
+    }
+    if (accion.startsWith("!")) return orden({ a: accion.slice(1) });
+    if (accion.includes("|")) {
+      for (const parte of accion.split("|")) await orden({ a: "teclas", t: parte.split("+") });
+      return;
+    }
+    orden({ a: "teclas", t: accion.split("+") });
+  };
+  return b;
+}
+// Orden elegido en Ajustes (lista de símbolos por grupo); lo que no esté en la lista va al final
+function ordenar(titulo, botones) {
+  const o = AJ.orden[titulo] || [];
+  const pos = (b) => { const i = o.indexOf(b[0]); return i < 0 ? 999 + botones.indexOf(b) : i; };
+  return botones.slice().sort((a, b) => pos(a) - pos(b));
+}
+function pintarGrupos(grupos, idCont) {
+  $(idCont).innerHTML = "";
+  grupos.forEach(([titulo, botones]) => {
+    const visibles = ordenar(titulo, botones).filter(([ic]) => !AJ.ocultos.includes(titulo + ":" + ic));
+    if (!visibles.length) return;
+    const h = document.createElement("h3"); h.textContent = titulo;
+    const g = document.createElement("div"); g.className = "grupo";
+    visibles.forEach(([ic, tx, ac]) => g.appendChild(botonIcono(ic, tx, ac)));
+    $(idCont).append(h, g);
+  });
+}
+
+// ---- Teclado con símbolos ----
+// "a|b" = pulsar primero a y luego b (p. ej. seleccionar la línea entera)
+const GRUPOS_TECLADO = [
+  ["Editar", [["copiar", "Copiar", "ctrl+c"], ["pegar", "Pegar", "ctrl+v"], ["cortar", "Cortar", "ctrl+x"], ["borrar", "Borrar", "borrar"]]],
+  ["Útiles", [["deshacer", "Deshacer", "ctrl+z"], ["rehacer", "Rehacer", "ctrl+y"],
+              ["buscarTexto", "Buscar texto", "ctrl+f"], ["emoji", "Emojis", "win+punto"]]],
+  ["Internet", [["atras", "Atrás", "alt+izquierda"], ["reiniciar", "Recargar", "f5"],
+                ["nuevaPestana", "Nueva pestaña", "ctrl+t"], ["cerrarPestana", "Cerrar pestaña", "ctrl+w"]]],
+  ["Teclas", [["esc", "Esc", "esc"], ["arriba", "Arriba", "arriba"], ["tab", "Tab", "tab"], ["intro", "Intro", "intro"],
+              ["izquierda", "Izquierda", "izquierda"], ["abajo", "Abajo", "abajo"], ["derecha", "Derecha", "derecha"], ["espacio", "Espacio", "espacio"]]],
+];
+
+// ---- Actualizar la app sola: si el PC tiene una pantalla más nueva, la app se la guarda ----
+async function actualizarPagina(v) {
+  const app = window.AndroidApp;
+  if (!(v > VERSION_PAGINA) || !app || !(v > app.version()) || actualizarPagina.hecho) return;
+  actualizarPagina.hecho = true;
+  const r = await orden({ a: "pagina" });
+  if (!r || !r.html || !(r.v > VERSION_PAGINA)) return;
+  if (pcActual) localStorage.setItem("volverA", String(pcActual.id));
+  toast("Actualizando la app…");
+  setTimeout(() => app.guardarPagina(r.html, r.v), 600);
+}
+
+async function cargarDatos() {
+  const r = await orden({ a: "info" });
+  if (r && r.v) actualizarPagina(r.v);
+  if (r && pcActual) {                     // recordar los datos de este ordenador
+    if (r.mac) pcActual.mac = r.mac;
+    if (r.canal) pcActual.btCanal = r.canal;
+    if (r.bt && !pcActual.bt && !/^[0:]+$/.test(r.bt)) { pcActual.bt = r.bt; pcActual.btNombre = r.nombre || ""; }
+    if (r.nombre && pcActual.nombre === "Mi ordenador") pcActual.nombre = r.nombre;
+    guardarPCS(); ponerConectado();
+  }
+  if (r && r.mac) $("datosEncender").innerHTML =
+    "Para <b>encender</b> el PC con la app <b>Wake On Lan</b> del móvil usa:<br>" +
+    "MAC: <b>" + r.mac + "</b><br>IP: <b>" + r.ip + "</b>";
+}
+
+// ---- Arrastrar (mantener botón pulsado) ----
+let mantenido = false;
+// Pulsar o soltar el botón izquierdo. Va por la misma conexión que los movimientos,
+// así llega en el orden correcto (primero se termina de mover, luego se suelta).
+let arrastrePreciso = false;   // true = se esta seleccionando texto (movimiento mas fino)
+function ponerMantenido(on) {
+  if (on === mantenido) return;
+  mantenido = on;
+  arrastrePreciso = on && !!(srv && srv.texto);
+  panel.classList.toggle("seleccionando", mantenido);
+  if (wsListo) { vaciarWs(); ws.send(JSON.stringify({ a: "mantener", on })); }
+  else orden({ a: "mantener", on });
+}
+// Enviar una orden por la conexión rápida si está lista (respeta el orden con los movimientos)
+function enviarRapido(datos) {
+  if (wsListo) { vaciarWs(); ws.send(JSON.stringify(datos)); }
+  else orden(datos);
+}
+
+// ---- Botones de clic tipo portátil: pulsar = bajar el botón, soltar = subirlo ----
+// (se puede mantener el botón con un dedo y mover con otro para arrastrar)
+document.querySelectorAll("[data-boton]").forEach((b) => {
+  const cual = b.dataset.boton;
+  let abajo = false;
+  const bajar = (e) => { e.preventDefault(); if (abajo) return; abajo = true; clicConSonido("abajo"); b.classList.add("pulsado");
+    if (cual === "izquierdo") { mantenido = true; arrastrePreciso = !!(srv && srv.texto); }
+    enviarRapido({ a: "boton", cual, abajo: true }); };
+  const subir = (e) => { e.preventDefault(); if (!abajo) return; abajo = false; b.classList.remove("pulsado"); sonarClic("arriba");
+    if (cual === "izquierdo") { mantenido = false; arrastrePreciso = false; }
+    enviarRapido({ a: "boton", cual, abajo: false }); };
+  b.addEventListener("touchstart", bajar, { passive: false });
+  b.addEventListener("touchend", subir, { passive: false });
+  b.addEventListener("touchcancel", subir, { passive: false });
+  b.addEventListener("mousedown", bajar);
+  b.addEventListener("mouseup", subir);
+  b.addEventListener("mouseleave", subir);
+});
+
+// ---- Últimos programas usados en el PC: un toque para cambiar a ellos ----
+function pintarProgramas(lista) {
+  const cont = $("recientes");
+  cont.innerHTML = "";
+  if (!lista || !lista.length) { cont.innerHTML = '<div class="vacio">Aquí saldrán los últimos programas que uses</div>'; return; }
+  lista.forEach((pr) => {
+    const b = document.createElement("button");
+    b.className = "b";
+    const l = document.createElement("span"); l.className = "letra"; l.textContent = (pr.nombre || "?").trim().charAt(0).toUpperCase();
+    const n = document.createElement("span"); n.className = "nom"; n.textContent = pr.nombre;
+    b.append(l, n);
+    b.onclick = async () => {
+      vibrar();
+      const r = await orden({ a: "activar", id: pr.id });
+      if (r && r.programas) pintarProgramas(r.programas);
+    };
+    cont.appendChild(b);
+  });
+}
+let ultimaLista = "";
+async function cargarProgramas() {
+  if (!clave || document.hidden) return;
+  const r = await orden({ a: "programas" });
+  if (r && r.programas) {
+    const txt = JSON.stringify(r.programas);
+    if (txt !== ultimaLista) { ultimaLista = txt; pintarProgramas(r.programas); }
+  }
+}
+pintarProgramas([]);
+cargarProgramas();
+setInterval(cargarProgramas, 3000);
+
+// ---- Velocidad del puntero y clic al tocar (fijos) ----
+let vel = AJ.vel;
+function pintarVel() {
+  $("velPuntos").innerHTML = "";
+  for (let i = 1; i <= 6; i++) { const d = document.createElement("i"); if (i <= vel) d.className = "si"; $("velPuntos").appendChild(d); }
+}
+$("velMenos").innerHTML = svg("menos"); $("velMas").innerHTML = svg("mas");
+$("velMenos").onclick = () => { vibrar(); vel = AJ.vel = Math.max(1, vel - 1); guardarAJ(); pintarVel(); };
+$("velMas").onclick = () => { vibrar(); vel = AJ.vel = Math.min(6, vel + 1); guardarAJ(); pintarVel(); };
+pintarVel();
+// Volver a dibujar los botones de Atajos y Teclado (al cambiar el orden en Ajustes)
+function repintarBotones() {
+  const sens = [$("tituloSensib"), $("sensib")];
+  $("iconos").after(...sens);            // sacarlos un momento
+  pintarGrupos(GRUPOS, "iconos");
+  pintarGrupos(GRUPOS_TECLADO, "iconosTeclado");
+  const primero = $("iconos").children[1];
+  if (primero) primero.after(...sens); else $("iconos").append(...sens);   // debajo del primer grupo
+}
+repintarBotones();
+
+// ---- Puntero dibujado en el móvil: se mueve al instante, sin esperar a la imagen ----
+// srv = posición real que dice el PC; sinConfirmar = movimientos enviados que el PC aún no ha confirmado
+let srv = null, seq = 0, sinConfirmar = [], ultimoWs = 0;
+function pintarCursor() {
+  const cur = $("cursor"), im = $("pantallaImg");
+  if (!srv || !im.naturalWidth || !im.clientWidth) { cur.style.display = "none"; return; }
+  let x = srv.x, y = srv.y;
+  for (const p of sinConfirmar) { x += p.dx; y += p.dy; }
+  if (srv.x < 0 || srv.x >= srv.sw || srv.y < 0 || srv.y >= srv.sh) { cur.style.display = "none"; return; } // otro monitor
+  x = Math.max(0, Math.min(srv.sw - 1, x)); y = Math.max(0, Math.min(srv.sh - 1, y));
+  cur.style.display = "block";
+  const forma = srv.texto ? "texto" : "flecha";
+  if (cur.dataset.forma !== forma) {   // sobre texto el puntero es una "I", como en Windows
+    cur.dataset.forma = forma;
+    cur.innerHTML = srv.texto
+      ? '<path d="M3 1H9M3 19H9M6 1V19" stroke="#000" stroke-width="3" fill="none"/><path d="M3 1H9M3 19H9M6 1V19" stroke="#fff" stroke-width="1.4" fill="none"/>'
+      : '<path d="M0 0V17L4 13L7 20L10 19L7 12H12Z" fill="#fff" stroke="#000" stroke-width="1"/>';
+  }
+  // Mismo tamaño que en el PC: el PC dice cuánto mide su puntero (en píxeles de su pantalla)
+  // y se reduce igual que la imagen. Mínimo 8 px para que no desaparezca.
+  const alto = Math.max(8, (srv.tam || 32) * 20 / 32 * im.clientHeight / srv.sh), ancho = alto * 12 / 20;
+  if (cur.dataset.alto !== alto.toFixed(1)) {
+    cur.dataset.alto = alto.toFixed(1);
+    cur.style.width = ancho + "px"; cur.style.height = alto + "px";
+  }
+  const movido = !pintarCursor.ult || Math.abs(pintarCursor.ult[0] - x) + Math.abs(pintarCursor.ult[1] - y) > 0.5;
+  pintarCursor.ult = [x, y];
+  cur.style.transform = "translate(" + (im.offsetLeft + x / srv.sw * im.clientWidth) + "px," +
+    (im.offsetTop + y / srv.sh * im.clientHeight) + "px)" + (srv.texto ? " translate(" + (-ancho / 2) + "px," + (-alto / 2) + "px)" : "");
+  if (movido) centrarEnCursor(true);
+}
+function posServidor(c, s) {
+  srv = { x: c[0], y: c[1], sw: c[2], sh: c[3], texto: c[4] === 1, tam: c[5] };
+  if (s != null) sinConfirmar = sinConfirmar.filter((p) => p.s > s);
+  pintarCursor();
+}
+addEventListener("resize", pintarCursor);
+
+// ---- Conexión rápida (WebSocket) para el ratón ----
+let ws = null, wsListo = false;
+function recibirPos(ev) {
+  try { const m = JSON.parse(ev.data); if (m.c) { ultimoWs = Date.now(); posServidor(m.c, m.s); } } catch (e) {}
+}
+function conectarWs() {
+  if (!clave) return;
+  if (via === "bt") {                       // mismos mensajes rápidos del ratón, pero por Bluetooth
+    const w = { send: (t) => BTN.enviar(JSON.stringify({ i: null, r: "ws", d: JSON.parse(t) })), close() {}, onmessage: recibirPos };
+    BT.ws = w; ws = w; wsListo = true;
+    w.send(JSON.stringify({ a: "ping", k: clave }));
+    return;
+  }
+  if (typeof WebSocket === "undefined") return;
+  const g = gen, host = (pcActual && pcActual.host) || location.host;
+  let w;
+  try { w = new WebSocket("ws://" + host + "/ws"); } catch (e) { return; }
+  ws = w;
+  w.onopen = () => { if (g !== gen) return w.close(); wsListo = true; w.send(JSON.stringify({ a: "ping", k: clave })); };
+  w.onclose = () => { if (g !== gen) return; wsListo = false; sinConfirmar = []; setTimeout(() => { if (g === gen) conectarWs(); }, 1500); };
+  w.onmessage = (ev) => {
+    if (g !== gen) return;
+    try { const m = JSON.parse(ev.data); if (m.c) { ultimoWs = Date.now(); posServidor(m.c, m.s); } } catch (e) {}
+  };
+  w.onerror = () => { try { w.close(); } catch (e) {} };
+}
+
+// ---- Envío de movimientos: uno por fotograma (60 por segundo) ----
+let pendX = 0, pendY = 0, pendRueda = 0, enviando = false, cuadroPedido = false;
+function vaciar() {
+  if (wsListo) {
+    if (!cuadroPedido) { cuadroPedido = true; requestAnimationFrame(vaciarWs); }
+    return;
+  }
+  vaciarHttp();
+}
+function vaciarWs() {
+  cuadroPedido = false;
+  const dx = Math.round(pendX), dy = Math.round(pendY), d = Math.round(pendRueda);
+  pendX -= dx; pendY -= dy; pendRueda -= d;
+  if (!wsListo) return vaciarHttp();
+  if (dx || dy) {
+    seq++;
+    sinConfirmar.push({ s: seq, dx, dy });
+    if (sinConfirmar.length > 60) sinConfirmar.shift();
+    ws.send(JSON.stringify({ a: "mover", dx, dy, s: seq }));
+    pintarCursor();
+  }
+  if (d) ws.send(JSON.stringify({ a: "rueda", d }));
+}
+async function vaciarHttp() {
+  if (enviando) return;
+  enviando = true;
+  while (Math.round(pendX) || Math.round(pendY) || Math.round(pendRueda)) {
+    const dx = Math.round(pendX), dy = Math.round(pendY), d = Math.round(pendRueda);
+    pendX -= dx; pendY -= dy; pendRueda -= d;
+    if (dx || dy) { const r = await orden({ a: "mover", dx, dy }); if (r && r.c) posServidor(r.c); }
+    if (d) await orden({ a: "rueda", d });
+  }
+  enviando = false;
+}
+
+// ---- Panel táctil ----
+const panel = $("panel");
+let toque = null;
+panel.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  const t = e.touches[0];
+  if (!toque) {
+    pararInercia(e.timeStamp);
+    toque = { t0: Date.now(), maxDedos: 0, movido: 0, x: t.clientX, y: t.clientY, ts: e.timeStamp, v: 0, sel: false };
+    // Mantener el dedo quieto medio segundo = empezar a seleccionar
+    toque.temporizador = setTimeout(() => {
+      if (toque && toque.maxDedos === 1 && toque.movido < 10 && !mantenido) {
+        toque.sel = true; iluminar($("touchpad"));
+        vibrarMs(40);
+        sonarClic("abajo");
+        ponerMantenido(true);
+        toast(arrastrePreciso ? "Seleccionando texto: desliza y levanta el dedo"
+                              : "Arrastrando: desliza y levanta el dedo para soltar");
+      }
+    }, 500);
+  }
+  toque.maxDedos = Math.max(toque.maxDedos, e.touches.length);
+  toque.x = t.clientX; toque.y = t.clientY; toque.ts = e.timeStamp;
+}, { passive: false });
+
+panel.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  if (!toque) return;
+  const t = e.touches[0];
+  const dx = t.clientX - toque.x, dy = t.clientY - toque.y;
+  toque.x = t.clientX; toque.y = t.clientY;
+  toque.movido += Math.abs(dx) + Math.abs(dy);
+  if (e.touches.length >= 2) {
+    empujarRueda(-dy * 3, e.timeStamp);         // dos dedos = desplazar
+  } else {
+    // Aceleración suave: despacio = preciso, rápido = llega lejos
+    const dt = Math.max(e.timeStamp - toque.ts, 4);
+    toque.ts = e.timeStamp;
+    const v = Math.hypot(dx, dy) / dt;              // píxeles por milisegundo
+    toque.v = toque.v * 0.6 + v * 0.4;              // suaviza saltos
+    let f = (vel / 3) * (0.8 + Math.min(toque.v, 3) * 1.1);
+    if (mantenido && arrastrePreciso) {
+      // Seleccionando: más lento y preciso, y el movimiento vertical cuesta más
+      // para no coger sin querer la línea de arriba o de abajo
+      f = (vel / 3) * (0.6 + Math.min(toque.v, 2) * 0.5);
+      pendX += dx * f; pendY += dy * f * 0.45;
+    } else {
+      pendX += dx * f; pendY += dy * f;
+    }
+  }
+  vaciar();
+}, { passive: false });
+
+panel.addEventListener("touchend", (e) => {
+  e.preventDefault();
+  if (!toque) return;
+  if (e.touches.length > 0) { toque.x = e.touches[0].clientX; toque.y = e.touches[0].clientY; return; }
+  clearTimeout(toque.temporizador);
+  if (toque.maxDedos >= 2 && toque.movido >= 12) soltarRueda(e.timeStamp);
+  if (toque.sel) {                      // fin de la selección al levantar el dedo
+    const eraTexto = arrastrePreciso;
+    ponerMantenido(false);
+    clicConSonido("arriba");
+    toast(eraTexto ? "Seleccionado" : "Soltado");
+    toque = null;
+    return;
+  }
+  const corto = Date.now() - toque.t0 < 250 && toque.movido < 12;
+  if (corto && AJ.tocarClic && !mantenido) {
+    clicConSonido(); iluminar($("touchpad"));
+    orden({ a: toque.maxDedos >= 2 ? "derecho" : "clic" });
+  }
+  toque = null;
+}, { passive: false });
+
+// ---- Rueda: pasos pequeños (desplazamiento suave) y sigue girando un poco al soltar ----
+let ruedaV = 0, ruedaT = 0, inercia = 0, inerciaActiva = false;
+function empujarRueda(d, t) {            // d en unidades de rueda (120 = un "clic" de rueda)
+  if (AJ.invertir) d = -d;
+  pendRueda += d; vaciar();
+  const dt = Math.max(t - ruedaT, 4); ruedaT = t;
+  ruedaV = ruedaV * 0.5 + (d / dt) * 0.5;
+}
+function pararInercia(t) { inercia = 0; ruedaV = 0; ruedaT = t || performance.now(); }
+function soltarRueda(t) {
+  if (t - ruedaT > 80) ruedaV = 0;       // si el dedo estaba quieto, no hay inercia
+  lanzarInercia(ruedaV);
+}
+function lanzarInercia(v) {
+  inercia = v;
+  if (inerciaActiva || Math.abs(v) < 0.05) return;
+  inerciaActiva = true;
+  let prev = performance.now();
+  const paso = (ahora) => {
+    const dt = Math.min(ahora - prev, 50); prev = ahora;
+    inercia *= Math.pow(0.994, dt);
+    if (Math.abs(inercia) < 0.03) { inerciaActiva = false; inercia = 0; return; }
+    pendRueda += inercia * dt; vaciar();
+    requestAnimationFrame(paso);
+  };
+  requestAnimationFrame(paso);
+}
+const rueda = $("rueda");
+let ruedaY = null;
+rueda.addEventListener("touchstart", (e) => { e.preventDefault(); ruedaY = e.touches[0].clientY; pararInercia(e.timeStamp); }, { passive: false });
+rueda.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  const y = e.touches[0].clientY;
+  empujarRueda(-(y - ruedaY) * 3, e.timeStamp);
+  ruedaY = y;
+}, { passive: false });
+rueda.addEventListener("touchend", (e) => { e.preventDefault(); soltarRueda(e.timeStamp); }, { passive: false });
+
+// ---- Texto ----
+let conIntro = false;
+$("enviarTexto").innerHTML = svg("enviar") + "<span>Enviar</span>";
+$("conIntro").innerHTML = svg("intro") + "<span>+ Intro</span>";
+$("conIntro").onclick = () => { vibrar(); conIntro = !conIntro; $("conIntro").classList.toggle("activo", conIntro); };
+$("enviarTexto").onclick = async () => {
+  vibrar();
+  const t = $("texto").value;
+  if (!t) return;
+  const r = await orden({ a: "texto", t });
+  if (r && conIntro) await orden({ a: "teclas", t: ["intro"] });
+  if (r) $("texto").value = "";
+};
+
+// ---- Pantalla: ver el ordenador y tocar para hacer clic ----
+const visor = $("visor"), img = $("pantallaImg");
+let modo = "clic", zoom = 1, pausa = false;
+const MODOS = [["clic", "Toque: clic"], ["doble", "Toque: doble"], ["derecho", "Toque: dcho."], ["", "Toque: mover"]];
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function ponerZoom(z) {
+  zoom = Math.min(4, Math.max(1, z));
+  img.style.width = (zoom * 100) + "%";
+  pintarCursor();
+  centrarEnCursor(false);
+}
+// Con la imagen ampliada, mantener el puntero a la vista
+function centrarEnCursor(soloSiSale) {
+  if (zoom <= 1 || !srv) return;
+  const cur = $("cursor");
+  const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(cur.style.transform);
+  if (!m) return;
+  const x = +m[1], y = +m[2];
+  const vl = visor.scrollLeft, vt = visor.scrollTop, vw = visor.clientWidth, vh = visor.clientHeight;
+  if (soloSiSale && x > vl + vw * 0.2 && x < vl + vw * 0.8 && y > vt + vh * 0.2 && y < vt + vh * 0.8) return;
+  visor.scrollLeft = x - vw / 2;
+  visor.scrollTop = y - vh / 2;
+}
+
+img.addEventListener("click", (e) => {
+  const r = img.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  clicConSonido();
+  const p = document.createElement("div");
+  p.className = "punto";
+  p.style.left = (e.clientX - visor.getBoundingClientRect().left + visor.scrollLeft) + "px";
+  p.style.top = (e.clientY - visor.getBoundingClientRect().top + visor.scrollTop) + "px";
+  visor.appendChild(p); setTimeout(() => p.remove(), 700);
+  if (srv) { sinConfirmar = []; srv.x = x * srv.sw; srv.y = y * srv.sh; pintarCursor(); }
+  orden({ a: "ir", x, y, clic: modo }).then((r) => { if (r && r.c) posServidor(r.c); });
+});
+
+function toast(t) {
+  let el = $("aviso");
+  el.textContent = t; el.style.opacity = 1;
+  clearTimeout(el._t); el._t = setTimeout(() => (el.style.opacity = 0), 2200);
+}
+
+async function buclePantalla() {
+  let anterior = null;
+  while (true) {
+    if (document.hidden || pausa || !clave) { await esperar(300); continue; }
+    try {
+      let w = Math.round(Math.min(1920, visor.clientWidth * Math.min(devicePixelRatio, 2) * zoom * AJ.calidad));
+      const g = gen;
+      let url, xc;
+      if (via === "bt") {                       // por Bluetooth: imagen más pequeña para que vaya fluido
+        w = Math.min(w, Math.round(900 * AJ.calidad));
+        const res = await btPedir("pantalla", { k: clave, w, q: Math.round(45 * AJ.calidad) }, 15000);
+        if (g !== gen) continue;
+        if (!res) throw new Error();
+        if (res.h.e === 403) { pedirClave(); await esperar(1000); continue; }
+        url = "data:" + res.h.t + ";base64," + res.c; xc = res.h.x;
+      } else {
+        const r = await fetch(base + "/pantalla", { method: "POST", body: JSON.stringify({ k: clave, w, q: Math.round(65 * AJ.calidad) }) });
+        if (g !== gen) continue;                  // era del ordenador anterior
+        if (r.status === 403) { pedirClave(); await esperar(1000); continue; }
+        if (!r.ok) throw new Error();
+        url = URL.createObjectURL(await r.blob()); xc = r.headers.get("X-Cursor");
+      }
+      const nueva = new Image(); nueva.src = url; await nueva.decode();
+      if (g !== gen) { URL.revokeObjectURL(url); continue; }
+      img.src = url;
+      if (xc && Date.now() - ultimoWs > 500 && !sinConfirmar.length) posServidor(xc.split(",").map(Number));
+      else pintarCursor();
+      $("avisoPantalla").style.display = "none";
+      if (anterior && anterior.startsWith("blob:")) URL.revokeObjectURL(anterior);
+      anterior = url;
+      ponerConectado();
+    } catch (e) {
+      if (clave) { estado.textContent = "Sin conexión con " + (pcActual ? pcActual.nombre : "el ordenador"); estado.className = "mal"; }
+      await esperar(1500);
+    }
+  }
+}
+buclePantalla();
+
+// ---- Pantalla de Ajustes ----
+Object.assign(ICONO, {
+  engranaje: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  equis: '<path d="M6 6l12 12M18 6L6 18"/>',
+  ojo: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  ojoNo: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/>',
+});
+$("abrirAjustes").innerHTML = svg("engranaje");
+$("cerrarAjustes").innerHTML = svg("equis");
+$("abrirAjustes").onclick = () => { vibrar(); construirAjustes(); $("ajustes").hidden = false; };
+$("cerrarAjustes").onclick = () => { vibrar(); $("ajustes").hidden = true; };
+
+const NEONES = [["#9d5cff", "Morado"], ["#ff3ec8", "Rosa"], ["#22d3ee", "Cian"], ["#3b82f6", "Azul"],
+                ["#39ff88", "Verde"], ["#facc15", "Amarillo"], ["#ff7a1a", "Naranja"], ["#ff3b5c", "Rojo"]];
+
+// Una fila de opciones, como un interruptor de varias posiciones
+function opcionSeg(cont, texto, valores, clave, alCambiar) {
+  const d = document.createElement("div"); d.className = "opcion";
+  const t = document.createElement("span"); t.textContent = texto;
+  const seg = document.createElement("div"); seg.className = "seg";
+  valores.forEach(([valor, etiqueta]) => {
+    const b = document.createElement("button"); b.textContent = etiqueta;
+    b.classList.toggle("si", AJ[clave] === valor);
+    b.onclick = () => {
+      vibrar(); AJ[clave] = valor; guardarAJ(); aplicarAJ();
+      seg.querySelectorAll("button").forEach((x) => x.classList.toggle("si", x === b));
+      if (alCambiar) alCambiar(valor);
+    };
+    seg.appendChild(b);
+  });
+  d.append(t, seg); cont.appendChild(d);
+}
+function titulo(cont, t) { const h = document.createElement("h3"); h.textContent = t; cont.appendChild(h); }
+const SI_NO = [[true, "Sí"], [false, "No"]], VER = [[true, "Mostrar"], [false, "Ocultar"]];
+
+function construirAjustes() {
+  const c = $("ajustesCuerpo"); c.innerHTML = "";
+
+  titulo(c, "Apariencia");
+  const op = document.createElement("div"); op.className = "opcion";
+  op.innerHTML = "<span>Color del neón</span>";
+  const col = document.createElement("div"); col.className = "colores";
+  NEONES.forEach(([hex, nom]) => {
+    const b = document.createElement("button");
+    b.style.background = hex; b.style.boxShadow = "0 0 10px " + hex; b.setAttribute("aria-label", nom);
+    b.classList.toggle("si", AJ.neon === hex);
+    b.onclick = () => { vibrar(); AJ.neon = hex; guardarAJ(); aplicarAJ();
+      col.querySelectorAll("button").forEach((x) => x.classList.toggle("si", x === b)); };
+    col.appendChild(b);
+  });
+  op.appendChild(col); c.appendChild(op);
+  opcionSeg(c, "Brillo del neón", [[0, "Nada"], [1, "Suave"], [2, "Fuerte"]], "brillo");
+  opcionSeg(c, "Tamaño de los botones", [[false, "Normales"], [true, "Grandes"]], "grande");
+
+  titulo(c, "Ratón");
+  opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
+  opcionSeg(c, "Tocar el cuadro hace clic", SI_NO, "tocarClic");
+  opcionSeg(c, "Botones Izq. y Dcho.", VER, "botonesClic");
+  opcionSeg(c, "Dirección al desplazar", [[false, "Normal"], [true, "Invertida"]], "invertir");
+  opcionSeg(c, "Últimos programas", VER, "recientes");
+
+  titulo(c, "Sonido y vibración");
+  opcionSeg(c, "Sonido de clic", SI_NO, "sonido", (v) => { repintarBotones(); if (v) sonarClic(); });
+  opcionSeg(c, "Volumen del clic", [[0.6, "Bajo"], [1, "Medio"], [1.6, "Alto"]], "volumen", () => sonarClic());
+  opcionSeg(c, "Vibración", SI_NO, "vibrar");
+
+  titulo(c, "Pantalla del PC");
+  opcionSeg(c, "Tamaño de la imagen", [[33, "Pequeña"], [45, "Media"], [60, "Grande"]], "alto");
+  opcionSeg(c, "Calidad de imagen", [[0.6, "Rápida"], [1, "Normal"], [1.5, "Nítida"]], "calidad");
+  const n1 = document.createElement("div"); n1.className = "nota";
+  n1.textContent = "«Rápida» va más fluida si el Wi-Fi es lento; «Nítida» se ve mejor pero gasta más.";
+  c.appendChild(n1);
+
+  titulo(c, "Colocar botones");
+  const n2 = document.createElement("div"); n2.className = "nota";
+  n2.textContent = "Sube o baja cada botón para cambiarlo de sitio. Con el ojo lo ocultas o lo vuelves a mostrar.";
+  c.appendChild(n2);
+  const ord = document.createElement("div"); c.appendChild(ord);
+  construirOrden(ord);
+
+  titulo(c, "Conexión");
+  const cx = document.createElement("div"); cx.className = "nota";
+  cx.innerHTML = $("datosEncender").innerHTML || "Los datos para encender cada ordenador (MAC) están en Mis ordenadores, tocando el lápiz.";
+  c.appendChild(cx);
+
+  const rb = document.createElement("button"); rb.className = "restablecer"; rb.textContent = "Restablecer ajustes";
+  let armado = null;
+  rb.onclick = () => {
+    vibrar();
+    if (!armado) { rb.textContent = "¿Seguro? Toca otra vez"; rb.classList.add("on");
+      armado = setTimeout(() => { armado = null; rb.textContent = "Restablecer ajustes"; rb.classList.remove("on"); }, 4000); return; }
+    clearTimeout(armado);
+    AJ = JSON.parse(JSON.stringify(AJ_DEF)); guardarAJ(); aplicarAJ();
+    vel = AJ.vel; pintarVel(); repintarBotones(); construirAjustes(); toast("Ajustes restablecidos");
+  };
+  c.appendChild(rb);
+}
+
+function construirOrden(cont) {
+  cont.innerHTML = "";
+  [["Atajos", GRUPOS], ["Teclado", GRUPOS_TECLADO]].forEach(([pest, grupos]) => {
+    grupos.forEach(([tit, botones]) => {
+      const h = document.createElement("div"); h.className = "nota";
+      h.style.cssText = "margin:14px 0 4px;color:var(--texto);font-weight:600";
+      h.textContent = pest + " · " + tit;
+      cont.appendChild(h);
+      const lista = ordenar(tit, botones);
+      lista.forEach(([ic, tx], i) => {
+        const id = tit + ":" + ic, oculto = AJ.ocultos.includes(id);
+        const f = document.createElement("div"); f.className = "fila-orden" + (oculto ? " oculto" : "");
+        const icono = document.createElement("span"); icono.className = "ic"; icono.innerHTML = svg(ic);
+        const t = document.createElement("span"); t.className = "tx"; t.textContent = tx;
+        const sube = document.createElement("button"); sube.innerHTML = svg("arriba"); sube.disabled = i === 0; sube.setAttribute("aria-label", "Subir");
+        const baja = document.createElement("button"); baja.innerHTML = svg("abajo"); baja.disabled = i === lista.length - 1; baja.setAttribute("aria-label", "Bajar");
+        const ver = document.createElement("button"); ver.innerHTML = svg(oculto ? "ojoNo" : "ojo"); ver.setAttribute("aria-label", oculto ? "Mostrar" : "Ocultar");
+        const mover = (paso) => {
+          vibrar();
+          const claves = lista.map((b) => b[0]);
+          [claves[i], claves[i + paso]] = [claves[i + paso], claves[i]];
+          AJ.orden[tit] = claves; guardarAJ(); repintarBotones(); construirOrden(cont);
+        };
+        sube.onclick = () => mover(-1);
+        baja.onclick = () => mover(1);
+        ver.onclick = () => {
+          vibrar();
+          AJ.ocultos = oculto ? AJ.ocultos.filter((x) => x !== id) : AJ.ocultos.concat(id);
+          guardarAJ(); repintarBotones(); construirOrden(cont);
+        };
+        f.append(icono, t, sube, baja, ver);
+        cont.appendChild(f);
+      });
+    });
+  });
+}
+aplicarAJ();
+
+// ===================== PANTALLA DE INICIO: elegir ordenador =====================
+Object.assign(ICONO, {
+  monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  lapiz: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  inicio: '<path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+  papelera: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+});
+const PUERTO_DEF = 8765;
+let PCS = [];
+try { PCS = JSON.parse(localStorage.getItem("pcs") || "[]"); } catch (e) { PCS = []; }
+const guardarPCS = () => localStorage.setItem("pcs", JSON.stringify(PCS));
+const servidoPorPC = location.protocol === "http:" && !!location.host;
+function limpiarHost(t) {
+  t = (t || "").trim().replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
+  if (t && !/:\d+$/.test(t)) t += ":" + PUERTO_DEF;
+  return t;
+}
+function baseDe(pc) { return !pc.host || (servidoPorPC && pc.host === location.host) ? "" : "http://" + pc.host; }
+
+// Si se abrió la página desde un ordenador (con o sin clave en el enlace), guardarlo en la lista
+(function () {
+  const viejaClave = desdeUrl || localStorage.getItem("clave") || "";
+  if (!servidoPorPC) return;
+  let pc = PCS.find((p) => p.host === location.host);
+  if (!pc) { pc = { id: Date.now(), nombre: "Mi ordenador", host: location.host, clave: "" }; PCS.unshift(pc); }
+  if (viejaClave) pc.clave = viejaClave.toLowerCase();
+  localStorage.removeItem("clave");
+  guardarPCS();
+})();
+
+// ---- Cambiar entre inicio y mando ----
+let comprobarT = null;
+function enInicio(si) {
+  document.body.classList.toggle("enInicio", si);
+  $("inicio").hidden = !si;
+  $("pedirClave").style.display = "none";
+  ["arriba", "cabecera", "principal"].forEach((id) => ($(id).style.display = si ? "none" : ""));
+}
+function mostrarInicio() {
+  gen++; clave = ""; pcActual = null; base = ""; via = "ip"; BT.ws = null;
+  if (BTN) BTN.cerrar();
+  if (ws) { try { ws.close(); } catch (e) {} } ws = null; wsListo = false;
+  if (mantenido) mantenido = false;
+  enInicio(true);
+  pintarInicio();
+  comprobarTodos();
+  clearInterval(comprobarT); comprobarT = setInterval(comprobarTodos, 5000);
+}
+async function conectarA(pc) {
+  clearInterval(comprobarT);
+  if (BTN) BTN.cerrar();
+  gen++; pcActual = pc; base = baseDe(pc); clave = pc.clave || ""; via = "ip"; BT.ws = null;
+  const g = gen;
+  srv = null; sinConfirmar = []; ultimaLista = ""; ponerZoom(1);
+  img.removeAttribute("src");
+  $("avisoPantalla").style.display = ""; $("avisoPantalla").textContent = "Conectando con " + pc.nombre + "…";
+  $("datosEncender").innerHTML = "";
+  pintarProgramas([]); pintarCursor();
+  estado.textContent = "Conectando con " + pc.nombre + "…"; estado.className = "";
+  enInicio(false);
+  if (!history.state || !history.state.mando) history.pushState({ mando: 1 }, "");   // el botón Atrás del móvil vuelve al inicio
+  if (!clave) return pedirClave();
+  if (BTN && pc.bt) {                       // en casa: primero Bluetooth; si no está cerca, la IP
+    estado.textContent = "Buscando " + pc.nombre + " por Bluetooth…";
+    let err = await btConectar(pc);
+    if (err === "permiso" && await btPermiso()) err = await btConectar(pc);
+    if (g !== gen) return;
+    if (!err) via = "bt";
+    else if (!pc.host) {
+      estado.textContent = MSG_BT[err] || MSG_BT.lejos; estado.className = "mal";
+      $("avisoPantalla").textContent = (MSG_BT[err] || MSG_BT.lejos) + ". Acércate al ordenador y vuelve a tocarlo en Mis ordenadores.";
+      return;
+    } else estado.textContent = "Bluetooth no disponible, conectando por IP…";
+  }
+  orden({ a: "ping" }); cargarDatos(); cargarProgramas(); conectarWs();
+}
+addEventListener("popstate", () => { if (!document.body.classList.contains("enInicio")) mostrarInicio(); });
+$("irInicio").innerHTML = svg("inicio");
+$("irInicio").onclick = () => { vibrar(); if (history.state && history.state.mando) history.back(); else mostrarInicio(); };
+$("ajustesInicio").innerHTML = svg("engranaje");
+$("ajustesInicio").onclick = $("abrirAjustes").onclick;
+
+// ---- Lista de ordenadores ----
+const ESTADO_PC = {};        // id -> "si" | "no" | "clave" | undefined (comprobando)
+function pintarInicio() {
+  const cont = $("listaPCs"); cont.innerHTML = "";
+  if (!PCS.length) {
+    const v = document.createElement("div"); v.className = "nota vacioPCs";
+    v.textContent = "Todavía no hay ningún ordenador. Pulsa «Añadir ordenador» y escribe la IP y la clave que salen en la ventana de Mando PC.";
+    cont.appendChild(v);
+  }
+  PCS.forEach((pc) => {
+    const est = ESTADO_PC[pc.id];
+    const t = document.createElement("div"); t.className = "tarjetaPC" + (est === "si" ? " encendido" : "");
+    const b = document.createElement("button"); b.className = "entrarPC";
+    b.innerHTML = '<span class="icoPC">' + svg("monitor") + '</span><span class="datosPC"><b></b><small></small><em></em></span>';
+    b.querySelector("b").textContent = pc.nombre;
+    b.querySelector("small").textContent = [pc.host, pc.bt ? "Bluetooth" : ""].filter(Boolean).join(" · ") || "Este ordenador";
+    b.querySelector("em").innerHTML = '<i class="led"></i>' +
+      (est === "si" ? "Encendido" : est === "clave" ? "Encendido · falta la clave" : est === "no" ? "Apagado o fuera de alcance" : est === "bt" ? "Por Bluetooth · toca para conectar" : "Comprobando…");
+    b.onclick = () => { vibrar(); conectarA(pc); };
+    const e = document.createElement("button"); e.className = "editarPC"; e.innerHTML = svg("lapiz"); e.setAttribute("aria-label", "Editar " + pc.nombre);
+    e.onclick = () => { vibrar(); abrirFormPC(pc); };
+    t.append(b);
+    if (APP && APP.despertar && pc.mac && est === "no") {      // encender desde la app (Wake-on-LAN)
+      const on = document.createElement("button"); on.className = "editarPC encenderPC"; on.innerHTML = svg("apagar");
+      on.setAttribute("aria-label", "Encender " + pc.nombre);
+      on.onclick = () => {
+        vibrar();
+        const ok = APP.despertar(pc.mac, pc.host || "");
+        toast(ok ? "Encendiendo " + pc.nombre + "… puede tardar un minuto" : "No se pudo enviar la señal de encendido");
+      };
+      t.append(on);
+    }
+    t.append(e); cont.appendChild(t);
+  });
+}
+async function comprobar(pc) {
+  if (!pc.host) { if (ESTADO_PC[pc.id] !== "bt") { ESTADO_PC[pc.id] = "bt"; pintarInicio(); } return; }
+  const ctl = new AbortController(), g = gen;
+  const tope = setTimeout(() => ctl.abort(), 2500);
+  let est = "no";
+  try {
+    const r = await fetch(baseDe(pc) + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: pc.clave || "" }), signal: ctl.signal });
+    est = r.status === 403 ? "clave" : r.ok ? "si" : "no";
+  } catch (e) {}
+  clearTimeout(tope);
+  if (g !== gen) return;
+  if (ESTADO_PC[pc.id] !== est) { ESTADO_PC[pc.id] = est; pintarInicio(); }
+}
+function comprobarTodos() { if (!document.hidden) PCS.forEach(comprobar); }
+
+// ---- Añadir / editar un ordenador ----
+let editando = null, armadoQuitar = null;
+function abrirFormPC(pc) {
+  editando = pc;
+  $("tituloFormPC").textContent = pc ? "Editar ordenador" : "Añadir ordenador";
+  $("pcNombre").value = pc ? pc.nombre : "";
+  $("pcHost").value = pc ? pc.host : "";
+  $("pcClave").value = pc ? pc.clave : "";
+  formBt = pc && pc.bt ? { dir: pc.bt, nombre: pc.btNombre || pc.bt } : null;
+  pintarFormBt(); $("pcBtLista").innerHTML = "";
+  $("quitarPC").hidden = !pc;
+  $("quitarPC").textContent = "Quitar de la lista"; $("quitarPC").classList.remove("on");
+  $("pcMac").innerHTML = pc && pc.mac ? "Para encenderlo con la app Wake On Lan:<br>MAC <b></b>" : "";
+  if (pc && pc.mac) $("pcMac").querySelector("b").textContent = pc.mac;
+  $("formPC").hidden = false;
+}
+$("cerrarFormPC").innerHTML = svg("equis");
+$("cerrarFormPC").onclick = () => { vibrar(); $("formPC").hidden = true; };
+$("anadirPC").innerHTML = svg("mas") + "<span>Añadir ordenador</span>";
+$("anadirPC").onclick = () => { vibrar(); abrirFormPC(null); };
+// Elegir el ordenador entre los emparejados por Bluetooth
+let formBt = null;
+function pintarFormBt() {
+  $("pcBtNombre").textContent = formBt ? formBt.nombre : "Ninguno";
+  $("pcBtQuitar").hidden = !formBt;
+  $("pcBtElegir").hidden = !BTN;
+  if (!BTN) $("pcBtNota").textContent = "El Bluetooth solo funciona en la app Mando PC del móvil.";
+}
+async function listarBt() {
+  let l = BTN.lista();
+  if (l === "permiso") { if (!(await btPermiso())) return toast(MSG_BT.permiso); l = BTN.lista(); }
+  if (l === "apagado" || l === "no" || l === "permiso") return toast(MSG_BT[l]);
+  const cont = $("pcBtLista"); cont.innerHTML = "";
+  const lista = JSON.parse(l);
+  if (!lista.length) { cont.innerHTML = '<div class="nota">No hay nada emparejado. Empareja el ordenador en Ajustes del móvil → Bluetooth.</div>'; return; }
+  lista.forEach((d) => {
+    const b = document.createElement("button");
+    b.textContent = d.nombre; const sm = document.createElement("small"); sm.textContent = d.dir; b.appendChild(sm);
+    b.onclick = () => { vibrar(); formBt = d; pintarFormBt(); cont.innerHTML = ""; };
+    cont.appendChild(b);
+  });
+}
+$("pcBtElegir").onclick = () => { vibrar(); listarBt(); };
+$("pcBtQuitar").onclick = () => { vibrar(); formBt = null; pintarFormBt(); };
+$("guardarPC").onclick = () => {
+  vibrar();
+  const nombre = $("pcNombre").value.trim() || "Ordenador", host = limpiarHost($("pcHost").value);
+  const clv = $("pcClave").value.trim().toLowerCase();
+  if (!host && !formBt && !(editando && !editando.host && !editando.bt)) { toast("Elige el Bluetooth o escribe la IP del ordenador"); return; }
+  const bt = formBt ? formBt.dir : "", btNombre = formBt ? formBt.nombre : "";
+  if (editando) Object.assign(editando, { nombre, host: host || (editando.bt || bt ? host : editando.host), clave: clv, bt, btNombre });
+  else PCS.push({ id: Date.now(), nombre, host, clave: clv, bt, btNombre });
+  if (editando) delete ESTADO_PC[editando.id];
+  guardarPCS(); $("formPC").hidden = true; pintarInicio(); comprobarTodos();
+};
+$("quitarPC").onclick = () => {
+  vibrar();
+  const q = $("quitarPC");
+  if (!armadoQuitar) { q.textContent = "¿Seguro? Toca otra vez"; q.classList.add("on");
+    armadoQuitar = setTimeout(() => { armadoQuitar = null; q.textContent = "Quitar de la lista"; q.classList.remove("on"); }, 4000); return; }
+  clearTimeout(armadoQuitar); armadoQuitar = null;
+  PCS = PCS.filter((p) => p !== editando); guardarPCS();
+  $("formPC").hidden = true; pintarInicio();
+};
+document.addEventListener("visibilitychange", () => { if (!document.hidden && document.body.classList.contains("enInicio")) comprobarTodos(); });
+
+mostrarInicio();
+{ // Si se acaba de actualizar la pantalla de la app, volver al ordenador en el que estabas
+  const volver = localStorage.getItem("volverA"); localStorage.removeItem("volverA");
+  const pc = volver && PCS.find((p) => String(p.id) === volver);
+  if (pc) conectarA(pc);
+}
+
+// Comprobar la conexión de vez en cuando
+setInterval(() => { if (clave && !document.hidden) orden({ a: "ping" }); }, 5000);
+</script>
+</body>
+</html>

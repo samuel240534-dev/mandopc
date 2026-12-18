@@ -1,0 +1,989 @@
+# =====================================================================
+#  MANDO MOVIL - Controla el ordenador desde el movil
+#
+#  Ejecuta este archivo en el PC (Windows 11) y abre en el movil la
+#  direccion que aparece en pantalla. Los dos deben estar en la
+#  misma red Wi-Fi.
+#
+#  No necesita instalar nada aparte de Python.
+# =====================================================================
+import base64
+import ctypes
+import hashlib
+import gzip
+import struct
+import subprocess
+import time
+import json
+import os
+import secrets
+import socket
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+PUERTO = 8765
+CARPETA = os.path.dirname(os.path.abspath(__file__))
+ARCHIVO_CLAVE = os.path.join(CARPETA, "clave.txt")
+EN_WINDOWS = sys.platform == "win32"
+
+
+# ---------------------------------------------------------------------
+#  Control de raton y teclado (API de Windows, sin librerias extra)
+# ---------------------------------------------------------------------
+if EN_WINDOWS:
+    from ctypes import wintypes
+
+    ULONG_PTR = ctypes.c_size_t
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ULONG_PTR)]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD),
+                    ("wParamH", wintypes.WORD)]
+
+    class _UNION(ctypes.Union):
+        _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _UNION)]
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    user32.SendInput.restype = wintypes.UINT
+
+    def mover_relativo(dx, dy):
+        """Mueve el puntero exactamente dx, dy pixeles (sin la aceleracion de Windows).
+        Se envia como movimiento real del raton, asi funciona tambien al arrastrar
+        o seleccionar texto."""
+        p = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(p))
+        vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
+        vw, vh = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
+        tx = min(max(p.x + dx, vx), vx + vw - 1)
+        ty = min(max(p.y + dy, vy), vy + vh - 1)
+        nx = round((tx - vx) * 65535 / max(vw - 1, 1))
+        ny = round((ty - vy) * 65535 / max(vh - 1, 1))
+        _enviar(_raton(0x8000 | 0x4000 | 0x1, nx, ny))  # ABSOLUTO | ESCRITORIO VIRTUAL | MOVER
+
+    def _enviar(*entradas):
+        arr = (INPUT * len(entradas))(*entradas)
+        user32.SendInput(len(entradas), arr, ctypes.sizeof(INPUT))
+
+    def _raton(flags, dx=0, dy=0, data=0):
+        i = INPUT(type=0)
+        i.mi = MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)
+        return i
+
+    def _tecla(vk=0, scan=0, flags=0):
+        i = INPUT(type=1)
+        i.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
+        return i
+
+    def bloquear_pc():
+        user32.LockWorkStation()
+
+    # ---- Captura de pantalla (GDI) ----
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # tamano real de la pantalla
+    except Exception:
+        user32.SetProcessDPIAware()
+
+    gdi32 = ctypes.WinDLL("gdi32")
+    H = ctypes.c_void_p
+    user32.GetDC.argtypes, user32.GetDC.restype = (H,), H
+    user32.ReleaseDC.argtypes = (H, H)
+    user32.DrawIconEx.argtypes = (H, ctypes.c_int, ctypes.c_int, H, ctypes.c_int,
+                                  ctypes.c_int, wintypes.UINT, H, wintypes.UINT)
+    gdi32.CreateCompatibleDC.argtypes, gdi32.CreateCompatibleDC.restype = (H,), H
+    gdi32.CreateCompatibleBitmap.argtypes = (H, ctypes.c_int, ctypes.c_int)
+    gdi32.CreateCompatibleBitmap.restype = H
+    gdi32.SelectObject.argtypes, gdi32.SelectObject.restype = (H, H), H
+    gdi32.DeleteObject.argtypes = (H,)
+    gdi32.DeleteDC.argtypes = (H,)
+    gdi32.SetStretchBltMode.argtypes = (H, ctypes.c_int)
+    gdi32.SetBrushOrgEx.argtypes = (H, ctypes.c_int, ctypes.c_int, H)
+    gdi32.StretchBlt.argtypes = (H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                 H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                 wintypes.DWORD)
+    gdi32.GetDIBits.argtypes = (H, H, wintypes.UINT, wintypes.UINT, ctypes.c_void_p,
+                                ctypes.c_void_p, wintypes.UINT)
+
+    class BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG),
+                    ("biHeight", wintypes.LONG), ("biPlanes", wintypes.WORD),
+                    ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", wintypes.LONG),
+                    ("biYPelsPerMeter", wintypes.LONG), ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD)]
+
+    class CURSORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("hCursor", H), ("ptScreenPos", wintypes.POINT)]
+
+    class ICONINFO(ctypes.Structure):
+        _fields_ = [("fIcon", wintypes.BOOL), ("xHotspot", wintypes.DWORD),
+                    ("yHotspot", wintypes.DWORD), ("hbmMask", H), ("hbmColor", H)]
+
+    def tamano_pantalla():
+        return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+    def capturar(ancho):
+        """Devuelve (ancho, alto, pixeles BGR de arriba a abajo)."""
+        seguir_escritorio()
+        sw, sh = tamano_pantalla()
+        w = max(4, min(ancho, sw) // 4 * 4)
+        h = max(1, round(sh * w / sw))
+        pantalla = user32.GetDC(None)
+        memoria = gdi32.CreateCompatibleDC(pantalla)
+        imagen = gdi32.CreateCompatibleBitmap(pantalla, w, h)
+        anterior = gdi32.SelectObject(memoria, imagen)
+        gdi32.SetStretchBltMode(memoria, 4)  # HALFTONE: reduce con buena calidad
+        gdi32.SetBrushOrgEx(memoria, 0, 0, None)
+        gdi32.StretchBlt(memoria, 0, 0, w, h, pantalla, 0, 0, sw, sh, 0x00CC0020)
+        gdi32.SelectObject(memoria, anterior)
+        bmi = BITMAPINFOHEADER(biSize=40, biWidth=w, biHeight=-h, biPlanes=1, biBitCount=24)
+        buf = ctypes.create_string_buffer(w * 3 * h)
+        gdi32.GetDIBits(memoria, imagen, 0, h, buf, ctypes.byref(bmi), 0)
+        gdi32.DeleteObject(imagen)
+        gdi32.DeleteDC(memoria)
+        user32.ReleaseDC(None, pantalla)
+        return w, h, buf.raw
+
+    user32.LoadCursorW.argtypes, user32.LoadCursorW.restype = (H, ctypes.c_void_p), H
+    CURSOR_TEXTO = user32.LoadCursorW(None, ctypes.c_void_p(32513))  # el cursor en forma de "I"
+
+    user32.GetIconInfo.argtypes = (H, ctypes.c_void_p)
+
+    class BITMAP(ctypes.Structure):
+        _fields_ = [("tipo", wintypes.LONG), ("ancho", wintypes.LONG), ("alto", wintypes.LONG),
+                    ("bytesFila", wintypes.LONG), ("planos", wintypes.WORD),
+                    ("bits", wintypes.WORD), ("datos", ctypes.c_void_p)]
+
+    gdi32.GetObjectW.argtypes = (H, ctypes.c_int, ctypes.c_void_p)
+    _tam_cursor = {}
+
+    def tam_cursor(h):
+        """Alto en pixeles del puntero de Windows (cambia con la escala y Accesibilidad)."""
+        if not h:
+            return 32
+        if h not in _tam_cursor:
+            alto = 32
+            ii = ICONINFO()
+            if user32.GetIconInfo(h, ctypes.byref(ii)):
+                bm = BITMAP()
+                if ii.hbmColor and gdi32.GetObjectW(ii.hbmColor, ctypes.sizeof(BITMAP), ctypes.byref(bm)):
+                    alto = bm.alto
+                elif ii.hbmMask and gdi32.GetObjectW(ii.hbmMask, ctypes.sizeof(BITMAP), ctypes.byref(bm)):
+                    alto = bm.alto // 2          # sin color: la mascara mide el doble
+                for b in (ii.hbmColor, ii.hbmMask):
+                    if b:
+                        gdi32.DeleteObject(b)
+            _tam_cursor[h] = max(16, min(alto, 512))
+        return _tam_cursor[h]
+
+    def pos_cursor():
+        """Posicion del puntero, tamano de la pantalla, si esta sobre texto (1/0) y tamano del puntero."""
+        seguir_escritorio()
+        ci = CURSORINFO(cbSize=ctypes.sizeof(CURSORINFO))
+        user32.GetCursorInfo(ctypes.byref(ci))
+        sw, sh = tamano_pantalla()
+        texto = 1 if ci.hCursor and ci.hCursor == CURSOR_TEXTO else 0
+        return [ci.ptScreenPos.x, ci.ptScreenPos.y, sw, sh, texto, tam_cursor(ci.hCursor)]
+
+    # ---- Programas abiertos (para cambiar a ellos desde el movil) ----
+    kernel32 = ctypes.WinDLL("kernel32")
+    version = ctypes.WinDLL("version")
+    dwmapi = ctypes.WinDLL("dwmapi")
+    user32.GetWindowTextW.argtypes = (H, ctypes.c_wchar_p, ctypes.c_int)
+    user32.GetWindowTextLengthW.argtypes = (H,)
+    user32.IsWindowVisible.argtypes = (H,)
+    user32.IsIconic.argtypes = (H,)
+    user32.GetWindow.argtypes, user32.GetWindow.restype = (H, wintypes.UINT), H
+    user32.GetWindowLongW.argtypes = (H, ctypes.c_int)
+    user32.GetForegroundWindow.restype = H
+    user32.GetWindowThreadProcessId.argtypes = (H, ctypes.POINTER(wintypes.DWORD))
+    user32.SetForegroundWindow.argtypes = (H,)
+    user32.ShowWindow.argtypes = (H, ctypes.c_int)
+    user32.IsWindow.argtypes = (H,)
+    kernel32.OpenProcess.restype = H
+    kernel32.CloseHandle.argtypes = (H,)
+    kernel32.QueryFullProcessImageNameW.argtypes = (H, wintypes.DWORD, ctypes.c_wchar_p,
+                                                    ctypes.POINTER(wintypes.DWORD))
+    dwmapi.DwmGetWindowAttribute.argtypes = (H, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+    ENUM_PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, H, H)
+    user32.EnumWindows.argtypes = (ENUM_PROC, H)
+    version.GetFileVersionInfoSizeW.argtypes = (ctypes.c_wchar_p, ctypes.c_void_p)
+    version.GetFileVersionInfoW.argtypes = (ctypes.c_wchar_p, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p)
+    version.VerQueryValueW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p,
+                                       ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT))
+    # ---- Seguir a la pantalla que se ve (escritorio normal, bloqueo, contrasena) ----
+    # Cuando el mando corre como "sistema" puede entrar tambien en la pantalla de
+    # bloqueo de Windows. Cada hilo se cambia al escritorio que se esta viendo ahora.
+    user32.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    user32.OpenInputDesktop.restype = H
+    user32.GetThreadDesktop.argtypes, user32.GetThreadDesktop.restype = (wintypes.DWORD,), H
+    user32.SetThreadDesktop.argtypes = (H,)
+    user32.CloseDesktop.argtypes = (H,)
+    user32.GetUserObjectInformationW.argtypes = (H, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                 ctypes.POINTER(wintypes.DWORD))
+    _hilo = threading.local()
+
+    def _nombre_escritorio(h):
+        buf = ctypes.create_unicode_buffer(256)
+        n = wintypes.DWORD()
+        user32.GetUserObjectInformationW(h, 2, buf, ctypes.sizeof(buf), ctypes.byref(n))
+        return buf.value.lower()
+
+    def seguir_escritorio():
+        nuevo = user32.OpenInputDesktop(0, False, 0x10000000)  # sin permiso (usuario normal) no hace nada
+        if not nuevo:
+            return
+        actual = user32.GetThreadDesktop(kernel32.GetCurrentThreadId())
+        if _nombre_escritorio(nuevo) != _nombre_escritorio(actual) and user32.SetThreadDesktop(nuevo):
+            viejo, _hilo.h = getattr(_hilo, "h", None), nuevo
+            if viejo:
+                user32.CloseDesktop(viejo)
+        else:
+            user32.CloseDesktop(nuevo)
+
+    _nombres = {}
+    IGNORAR = {"applicationframehost.exe", "textinputhost.exe", "shellexperiencehost.exe",
+               "searchhost.exe", "startmenuexperiencehost.exe", "python.exe", "pythonw.exe",
+               "py.exe", "cmd.exe", "windowsterminal.exe", "conhost.exe", "lockapp.exe"}
+
+    def _ruta_proceso(hwnd):
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        hp = kernel32.OpenProcess(0x1000, False, pid.value)
+        if not hp:
+            return ""
+        buf = ctypes.create_unicode_buffer(1024)
+        n = wintypes.DWORD(1024)
+        ok = kernel32.QueryFullProcessImageNameW(hp, 0, buf, ctypes.byref(n))
+        kernel32.CloseHandle(hp)
+        return buf.value if ok else ""
+
+    def _nombre_programa(ruta):
+        """Nombre bonito del programa ("Google Chrome", "Spotify"...)."""
+        if ruta in _nombres:
+            return _nombres[ruta]
+        nombre = os.path.splitext(os.path.basename(ruta))[0].capitalize()
+        try:
+            tam = version.GetFileVersionInfoSizeW(ruta, None)
+            if tam:
+                datos = ctypes.create_string_buffer(tam)
+                version.GetFileVersionInfoW(ruta, 0, tam, datos)
+                p, n = ctypes.c_void_p(), wintypes.UINT()
+                if version.VerQueryValueW(datos, "\\VarFileInfo\\Translation",
+                                          ctypes.byref(p), ctypes.byref(n)) and n.value >= 4:
+                    idioma, pagina = ctypes.cast(p, ctypes.POINTER(wintypes.WORD * 2)).contents
+                    clave_txt = "\\StringFileInfo\\%04x%04x\\FileDescription" % (idioma, pagina)
+                    if version.VerQueryValueW(datos, clave_txt, ctypes.byref(p), ctypes.byref(n)) and n.value > 1:
+                        desc = ctypes.wstring_at(p, n.value - 1).strip()
+                        if desc and len(desc) < 40:
+                            nombre = desc
+        except Exception:
+            pass
+        _nombres[ruta] = nombre
+        return nombre
+
+    def programas_recientes(cuantos=2):
+        """Los ultimos programas usados (sin contar el que esta delante)."""
+        ventanas = []
+
+        def mirar(hwnd, _):
+            if not user32.IsWindowVisible(hwnd) or user32.GetWindowTextLengthW(hwnd) == 0:
+                return True
+            if user32.GetWindow(hwnd, 4):                       # tiene ventana "duena"
+                return True
+            if user32.GetWindowLongW(hwnd, -20) & 0x80:         # ventana de herramientas
+                return True
+            oculta = ctypes.c_int(0)
+            dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(oculta), 4)
+            if oculta.value:
+                return True
+            ventanas.append(hwnd)
+            return True
+
+        user32.EnumWindows(ENUM_PROC(mirar), None)                 # de delante hacia atras
+        delante = user32.GetForegroundWindow()
+        vistos, lista = set(), []
+        for hwnd in ventanas:
+            ruta = _ruta_proceso(hwnd)
+            exe = os.path.basename(ruta).lower()
+            if not ruta or exe in IGNORAR:
+                continue
+            titulo = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(hwnd, titulo, 256)
+            if titulo.value == "Program Manager":
+                continue
+            if exe in vistos:
+                continue
+            vistos.add(exe)
+            if hwnd == delante:
+                continue
+            lista.append({"id": hwnd, "nombre": _nombre_programa(ruta)})
+            if len(lista) >= cuantos:
+                break
+        return lista
+
+    def activar_ventana(hwnd):
+        if not user32.IsWindow(hwnd):
+            return
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)                          # restaurar si estaba minimizada
+        # Truco: pulsar Alt permite a Windows traer la ventana al frente
+        _enviar(_tecla(0x12), _tecla(0x12, 0, TECLA_SUELTA))
+        user32.SetForegroundWindow(hwnd)
+
+    def ir_a(fx, fy):
+        """Mueve el puntero a una posicion de la pantalla (0..1)."""
+        x = int(min(max(fx, 0.0), 1.0) * 65535)
+        y = int(min(max(fy, 0.0), 1.0) * 65535)
+        _enviar(_raton(0x8000 | 0x1, x, y))
+else:
+    # Modo prueba (en otro sistema solo muestra lo que haria)
+    def seguir_escritorio():
+        pass
+
+    def _enviar(*entradas):
+        print("  [prueba]", entradas)
+
+    def _raton(flags, dx=0, dy=0, data=0):
+        return ("raton", flags, dx, dy, data)
+
+    _sim = [640, 360]
+
+    def mover_relativo(dx, dy):
+        _sim[0] = min(max(_sim[0] + dx, 0), 1279)
+        _sim[1] = min(max(_sim[1] + dy, 0), 719)
+
+    def pos_cursor():
+        return [_sim[0], _sim[1], 1280, 720, 0]
+
+    def _tecla(vk=0, scan=0, flags=0):
+        return ("tecla", vk, scan, flags)
+
+    def bloquear_pc():
+        print("  [prueba] bloquear")
+
+    def capturar(ancho):
+        w = max(4, min(ancho, 1920) // 4 * 4)
+        h = w * 9 // 16
+        fila = bytes((x * 255 // w) for x in range(w) for _ in range(3))
+        return w, h, fila * h
+
+    def ir_a(fx, fy):
+        _sim[0], _sim[1] = int(fx * 1279), int(fy * 719)
+
+    _progs = [{"id": 2, "nombre": "Spotify"}, {"id": 3, "nombre": "Google Chrome"}]
+
+    def programas_recientes(cuantos=2):
+        return _progs[:cuantos]
+
+    def activar_ventana(hwnd):
+        print("  [prueba] activar", hwnd)
+
+MOVER, IZQ_ABAJO, IZQ_ARRIBA, DER_ABAJO, DER_ARRIBA, RUEDA = 0x1, 0x2, 0x4, 0x8, 0x10, 0x800
+TECLA_EXTENDIDA, TECLA_SUELTA, TECLA_UNICODE = 0x1, 0x2, 0x4
+
+TECLAS = {
+    "ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B,
+    "intro": 0x0D, "borrar": 0x08, "tab": 0x09, "esc": 0x1B, "espacio": 0x20,
+    "izquierda": 0x25, "arriba": 0x26, "derecha": 0x27, "abajo": 0x28,
+    "supr": 0x2E, "inicio": 0x24, "fin": 0x23, "repag": 0x21, "avpag": 0x22,
+    "f4": 0x73, "f5": 0x74, "punto": 0xBE, "f11": 0x7A, "mas": 0x6B, "menos": 0x6D,
+    "volmas": 0xAF, "volmenos": 0xAE, "silencio": 0xAD,
+    "play": 0xB3, "siguiente": 0xB0, "anterior": 0xB1,
+}
+EXTENDIDAS = {0x5B, 0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22,
+              0xAF, 0xAE, 0xAD, 0xB3, 0xB0, 0xB1}
+
+
+def codigo_tecla(nombre):
+    nombre = nombre.lower()
+    if nombre in TECLAS:
+        return TECLAS[nombre]
+    if len(nombre) == 1 and nombre.isalnum():
+        return ord(nombre.upper())
+    raise ValueError("Tecla desconocida: " + nombre)
+
+
+def pulsar_combinacion(teclas):
+    """Pulsa varias teclas a la vez (p. ej. ['ctrl','c']) y las suelta."""
+    codigos = [codigo_tecla(t) for t in teclas]
+    ext = lambda c: TECLA_EXTENDIDA if c in EXTENDIDAS else 0
+    abajo = [_tecla(c, 0, ext(c)) for c in codigos]
+    arriba = [_tecla(c, 0, ext(c) | TECLA_SUELTA) for c in reversed(codigos)]
+    _enviar(*abajo, *arriba)
+
+
+def escribir_texto(texto):
+    entradas = []
+    datos = texto.replace("\r\n", "\n").encode("utf-16-le")
+    for i in range(0, len(datos), 2):
+        unidad = int.from_bytes(datos[i:i + 2], "little")
+        if unidad == 10:  # salto de linea -> Intro
+            entradas += [_tecla(0x0D), _tecla(0x0D, 0, TECLA_SUELTA)]
+        else:
+            entradas += [_tecla(0, unidad, TECLA_UNICODE),
+                         _tecla(0, unidad, TECLA_UNICODE | TECLA_SUELTA)]
+    if entradas:
+        _enviar(*entradas)
+
+
+boton_mantenido = False
+
+
+def ejecutar(orden):
+    global boton_mantenido
+    seguir_escritorio()
+    a = orden.get("a")
+    if a == "mover":
+        dx, dy = int(orden.get("dx", 0)), int(orden.get("dy", 0))
+        if dx or dy:
+            mover_relativo(dx, dy)
+    elif a == "clic":
+        _enviar(_raton(IZQ_ABAJO), _raton(IZQ_ARRIBA))
+    elif a == "doble":
+        _enviar(_raton(IZQ_ABAJO), _raton(IZQ_ARRIBA), _raton(IZQ_ABAJO), _raton(IZQ_ARRIBA))
+    elif a == "derecho":
+        _enviar(_raton(DER_ABAJO), _raton(DER_ARRIBA))
+    elif a == "mantener":
+        boton_mantenido = bool(orden.get("on"))
+        _enviar(_raton(IZQ_ABAJO if boton_mantenido else IZQ_ARRIBA))
+    elif a == "rueda":
+        _enviar(_raton(RUEDA, data=int(orden.get("d", 0))))
+    elif a == "teclas":
+        pulsar_combinacion(orden.get("t", []))
+    elif a == "texto":
+        escribir_texto(str(orden.get("t", ""))[:5000])
+    elif a == "ir":
+        ir_a(float(orden.get("x", 0)), float(orden.get("y", 0)))
+        clic = orden.get("clic")
+        if clic in ("clic", "doble", "derecho"):
+            ejecutar({"a": clic})
+    elif a == "seleccionar":
+        # Arrastrar desde un punto hasta otro (sirve para seleccionar texto)
+        x1, y1 = float(orden.get("x1", 0)), float(orden.get("y1", 0))
+        x2, y2 = float(orden.get("x2", 0)), float(orden.get("y2", 0))
+        ir_a(x1, y1)
+        time.sleep(0.05)
+        _enviar(_raton(IZQ_ABAJO))
+        time.sleep(0.05)
+        for i in range(1, 16):
+            ir_a(x1 + (x2 - x1) * i / 15, y1 + (y2 - y1) * i / 15)
+            time.sleep(0.015)
+        _enviar(_raton(IZQ_ARRIBA))
+        boton_mantenido = False
+    elif a == "programas":
+        return {"ok": True, "programas": programas_recientes(2)}
+    elif a == "activar":
+        activar_ventana(int(orden.get("id", 0)))
+        return {"ok": True, "programas": programas_recientes(2)}
+    elif a == "boton":
+        # Botones tipo portatil: pulsar y soltar por separado (permite arrastrar)
+        abajo = bool(orden.get("abajo"))
+        if orden.get("cual") == "derecho":
+            _enviar(_raton(DER_ABAJO if abajo else DER_ARRIBA))
+        else:
+            boton_mantenido = abajo
+            _enviar(_raton(IZQ_ABAJO if abajo else IZQ_ARRIBA))
+    elif a == "bloquear":
+        bloquear_pc()
+    elif a in ("apagar", "reiniciar", "suspender"):
+        energia(a)
+    elif a == "info":
+        return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
+                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA}
+    elif a == "pagina":
+        # La app del movil se guarda esta pantalla si es mas nueva que la suya
+        return {"ok": True, "v": VERSION_PAGINA, "html": PAGINA_TXT}
+    elif a != "ping":
+        raise ValueError("Orden desconocida")
+    return {"ok": True, "mantenido": boton_mantenido, "c": pos_cursor()}
+
+
+# ---------------------------------------------------------------------
+#  Apagar / reiniciar / suspender
+# ---------------------------------------------------------------------
+def energia(que):
+    comandos = {
+        "apagar": ["shutdown", "/s", "/t", "5"],
+        "reiniciar": ["shutdown", "/r", "/t", "5"],
+        # Suspender (si la hibernacion esta activada, Windows puede hibernar)
+        "suspender": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],
+    }
+    if EN_WINDOWS:
+        subprocess.Popen(comandos[que], creationflags=0x08000000)  # sin ventana
+    else:
+        print("  [prueba]", comandos[que])
+
+
+def mac_de(ip):
+    """Direccion MAC de la tarjeta de red que usa esta IP (para encender)."""
+    if not EN_WINDOWS:
+        return "00-00-00-00-00-00"
+    orden = ("(Get-NetAdapter -InterfaceIndex (Get-NetIPAddress -IPAddress '%s')"
+             ".InterfaceIndex).MacAddress" % ip)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", orden],
+                           capture_output=True, text=True, timeout=15,
+                           creationflags=0x08000000)
+        return r.stdout.strip() or "desconocida"
+    except Exception:
+        return "desconocida"
+
+
+# ---------------------------------------------------------------------
+#  Servidor web
+# ---------------------------------------------------------------------
+def leer_clave():
+    if os.path.exists(ARCHIVO_CLAVE):
+        with open(ARCHIVO_CLAVE, encoding="utf-8") as f:
+            clave = f.read().strip()
+            if clave:
+                return clave
+    letras = "abcdefghjkmnpqrstuvwxyz23456789"
+    clave = "".join(secrets.choice(letras) for _ in range(6))
+    with open(ARCHIVO_CLAVE, "w", encoding="utf-8") as f:
+        f.write(clave)
+    return clave
+
+
+def ip_local():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no envia nada, solo elige la red
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+CLAVE = leer_clave()
+IP = ip_local()
+MAC = mac_de(IP)
+with open(os.path.join(CARPETA, "pagina.html"), encoding="utf-8") as f:
+    PAGINA_TXT = f.read()
+    PAGINA = PAGINA_TXT.encode("utf-8")
+import re
+_v = re.search(r"const VERSION_PAGINA = (\d+)", PAGINA_TXT)
+VERSION_PAGINA = int(_v.group(1)) if _v else 0
+
+
+# ---------------------------------------------------------------------
+#  Imagen de la pantalla: JPEG (ligera, para Bluetooth y para usarlo desde fuera)
+#  Se usa GDI+ de Windows; si fallara, se manda BMP comprimido como antes.
+# ---------------------------------------------------------------------
+import tempfile
+import threading
+import uuid as _uuid
+
+_jpeg_ok = EN_WINDOWS
+_jpeg_cerrojo = threading.Lock()
+if EN_WINDOWS:
+    class _GUID(ctypes.Structure):
+        _fields_ = [("b", ctypes.c_ubyte * 16)]
+
+    def _guid(texto):
+        g = _GUID()
+        ctypes.memmove(ctypes.byref(g), _uuid.UUID(texto).bytes_le, 16)
+        return g
+
+    try:
+        gdiplus = ctypes.WinDLL("gdiplus")
+
+        class _GdipEntrada(ctypes.Structure):
+            _fields_ = [("version", ctypes.c_uint32), ("callback", ctypes.c_void_p),
+                        ("sinHilo", wintypes.BOOL), ("sinCodecs", wintypes.BOOL)]
+
+        class _ParamCod(ctypes.Structure):
+            _fields_ = [("guid", _GUID), ("num", wintypes.ULONG), ("tipo", wintypes.ULONG),
+                        ("valor", ctypes.c_void_p)]
+
+        class _ParamsCod(ctypes.Structure):
+            _fields_ = [("cuenta", wintypes.UINT), ("p", _ParamCod * 1)]
+
+        _token = ctypes.c_size_t()
+        _ent = _GdipEntrada(version=1)
+        if gdiplus.GdiplusStartup(ctypes.byref(_token), ctypes.byref(_ent), None) != 0:
+            raise OSError("GDI+")
+        gdiplus.GdipCreateBitmapFromScan0.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                                     ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        gdiplus.GdipSaveImageToFile.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_void_p)
+        gdiplus.GdipDisposeImage.argtypes = (ctypes.c_void_p,)
+        _CLSID_JPEG = _guid("557cf401-1a04-11d3-9a73-0000f81ef32e")
+        _CALIDAD = _guid("1d5be4b5-fa4a-452d-9cdc-5db35105e7eb")
+        _TEMP = os.path.join(tempfile.gettempdir(), "mandopc_%d.jpg" % os.getpid())
+    except Exception:
+        _jpeg_ok = False
+
+
+def _a_jpeg(w, h, pixeles, calidad):
+    """Convierte pixeles BGR (de arriba a abajo, filas multiplo de 4) a JPEG."""
+    with _jpeg_cerrojo:
+        buf = ctypes.create_string_buffer(pixeles, len(pixeles))
+        bmp = ctypes.c_void_p()
+        # 0x21808 = 24 bits por pixel (BGR)
+        if gdiplus.GdipCreateBitmapFromScan0(w, h, w * 3, 0x21808, buf, ctypes.byref(bmp)) != 0:
+            raise OSError("bitmap")
+        try:
+            q = ctypes.c_ulong(max(20, min(95, int(calidad))))
+            params = _ParamsCod(cuenta=1)
+            params.p[0].guid = _CALIDAD
+            params.p[0].num = 1
+            params.p[0].tipo = 4  # numero entero
+            params.p[0].valor = ctypes.cast(ctypes.byref(q), ctypes.c_void_p)
+            if gdiplus.GdipSaveImageToFile(bmp, _TEMP, ctypes.byref(_CLSID_JPEG), ctypes.byref(params)) != 0:
+                raise OSError("jpeg")
+        finally:
+            gdiplus.GdipDisposeImage(bmp)
+        with open(_TEMP, "rb") as f:
+            return f.read()
+
+
+def imagen_pantalla(ancho, calidad=70):
+    """Devuelve (bytes, tipo, comprimido_con_gzip)."""
+    global _jpeg_ok
+    w, h, pixeles = capturar(max(200, min(ancho, 2560)))
+    if _jpeg_ok:
+        try:
+            return _a_jpeg(w, h, pixeles, calidad), "image/jpeg", False
+        except Exception:
+            _jpeg_ok = False
+    cabecera = (b"BM" + struct.pack("<IHHI", 54 + len(pixeles), 0, 0, 54)
+                + struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 24, 0, len(pixeles), 0, 0, 0, 0))
+    return gzip.compress(cabecera + pixeles, compresslevel=1), "image/bmp", True
+
+
+# ---------------------------------------------------------------------
+#  Bluetooth: el movil se conecta sin Wi-Fi (el movil tiene que estar emparejado con el PC)
+#  Mensajes: 4 bytes de largo + contenido.
+#    movil -> PC:  {"i": numero, "r": "orden" | "pantalla" | "ws", "d": {...}}
+#    PC -> movil:  cabecera JSON + salto de linea + cuerpo
+# ---------------------------------------------------------------------
+BT_UUID = "6d616e64-6f50-4321-9a00-c0ffee000001"   # identifica a Mando PC
+BT_DIR, BT_CANAL = "", 0
+
+
+def _bt_leer(con, n):
+    datos = b""
+    while len(datos) < n:
+        trozo = con.recv(n - len(datos))
+        if not trozo:
+            raise ConnectionError("cerrado")
+        datos += trozo
+    return datos
+
+
+def _bt_atender(con):
+    cerrojo = threading.Lock()
+    autorizado = [False]
+
+    def enviar(cab, cuerpo=b""):
+        datos = json.dumps(cab).encode() + b"\n" + cuerpo
+        with cerrojo:
+            con.sendall(struct.pack(">I", len(datos)) + datos)
+
+    def pantalla(i, d):
+        try:
+            cuerpo, tipo, gz = imagen_pantalla(int(d.get("w", 800)), int(d.get("q", 50)))
+            enviar({"i": i, "e": 200, "t": tipo, "z": 1 if gz else 0,
+                    "x": ",".join(map(str, pos_cursor()))}, cuerpo)
+        except OSError:
+            pass
+
+    try:
+        while True:
+            largo = struct.unpack(">I", _bt_leer(con, 4))[0]
+            if largo > 200000:
+                break
+            msg = json.loads(_bt_leer(con, largo))
+            i, ruta, d = msg.get("i"), msg.get("r"), msg.get("d") or {}
+            if not autorizado[0]:
+                if not secrets.compare_digest(str(d.get("k", "")), CLAVE):
+                    enviar({"i": i, "e": 403, "t": "application/json"}, b'{"error":"clave"}')
+                    continue
+                autorizado[0] = True
+            if ruta == "pantalla":
+                threading.Thread(target=pantalla, args=(i, d), daemon=True).start()
+            elif ruta == "ws":       # movimientos del raton: respuesta corta, sin numero
+                try:
+                    ejecutar(d)
+                    if d.get("a") in ("mover", "ir", "ping", "seleccionar"):
+                        enviar({"i": None, "t": "application/json"},
+                               json.dumps({"c": pos_cursor(), "s": d.get("s")}).encode())
+                except Exception:
+                    pass
+            else:
+                try:
+                    res, codigo = ejecutar(d), 200
+                except Exception as e:
+                    res, codigo = {"error": str(e)}, 400
+                enviar({"i": i, "e": codigo, "t": "application/json"}, json.dumps(res).encode())
+    except (OSError, ValueError, ConnectionError, struct.error):
+        pass
+    finally:
+        try:
+            con.close()
+        except OSError:
+            pass
+
+
+def _bt_anunciar(direccion, canal):
+    """Registra el servicio para que el movil lo encuentre por su UUID (SDP de Windows)."""
+    ws2 = ctypes.WinDLL("ws2_32")
+
+    class SOCKADDR_BTH(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("familia", ctypes.c_ushort), ("dir", ctypes.c_ulonglong),
+                    ("clase", _GUID), ("puerto", ctypes.c_ulong)]
+
+    class SOCKET_ADDRESS(ctypes.Structure):
+        _fields_ = [("sa", ctypes.c_void_p), ("largo", ctypes.c_int)]
+
+    class CSADDR_INFO(ctypes.Structure):
+        _fields_ = [("local", SOCKET_ADDRESS), ("remota", SOCKET_ADDRESS),
+                    ("tipo", ctypes.c_int), ("protocolo", ctypes.c_int)]
+
+    class WSAQUERYSETW(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("nombre", ctypes.c_wchar_p),
+                    ("clase", ctypes.POINTER(_GUID)), ("version", ctypes.c_void_p),
+                    ("comentario", ctypes.c_wchar_p), ("espacio", wintypes.DWORD),
+                    ("proveedor", ctypes.c_void_p), ("contexto", ctypes.c_wchar_p),
+                    ("nprot", wintypes.DWORD), ("prot", ctypes.c_void_p),
+                    ("consulta", ctypes.c_wchar_p), ("ndirs", wintypes.DWORD),
+                    ("dirs", ctypes.POINTER(CSADDR_INFO)), ("salida", wintypes.DWORD),
+                    ("blob", ctypes.c_void_p)]
+
+    clase = _guid(BT_UUID)
+    sa = SOCKADDR_BTH(familia=32, dir=int(direccion.replace(":", "") or "0", 16), puerto=canal)
+    csa = CSADDR_INFO(local=SOCKET_ADDRESS(ctypes.cast(ctypes.byref(sa), ctypes.c_void_p), ctypes.sizeof(sa)),
+                      tipo=1, protocolo=3)
+    q = WSAQUERYSETW(dwSize=ctypes.sizeof(WSAQUERYSETW), nombre="Mando PC", clase=ctypes.pointer(clase),
+                     comentario="Mando PC", espacio=16, ndirs=1, dirs=ctypes.pointer(csa))
+    _bt_anunciar.guardar = (sa, csa, q, clase)   # que no se liberen
+    return ws2.WSASetServiceW(ctypes.byref(q), 0, 0) == 0
+
+
+def arrancar_bluetooth():
+    """Abre el Bluetooth en segundo plano. Devuelve un texto para la ventana."""
+    global BT_DIR, BT_CANAL
+    if not hasattr(socket, "AF_BLUETOOTH"):
+        return "no disponible en este sistema"
+    try:
+        s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+    except OSError:
+        return "este PC no tiene Bluetooth o esta apagado"
+    for canal in [0xFFFFFFFF if EN_WINDOWS else 0] + list(range(1, 31)):
+        try:
+            s.bind((getattr(socket, "BDADDR_ANY", "00:00:00:00:00:00"), canal if canal != 0xFFFFFFFF else -1))
+            break
+        except (OSError, OverflowError, TypeError):
+            continue
+    else:
+        return "no se pudo abrir"
+    s.listen(2)
+    try:
+        BT_DIR, BT_CANAL = s.getsockname()[0].upper(), int(s.getsockname()[1])
+    except (OSError, IndexError, ValueError):
+        pass
+    anunciado = False
+    if EN_WINDOWS:
+        try:
+            anunciado = _bt_anunciar(BT_DIR, BT_CANAL)
+        except Exception:
+            anunciado = False
+
+    def aceptar():
+        while True:
+            try:
+                con, _ = s.accept()
+            except OSError:
+                time.sleep(1)
+                continue
+            threading.Thread(target=_bt_atender, args=(con,), daemon=True).start()
+
+    threading.Thread(target=aceptar, daemon=True).start()
+    return "activado (canal %d%s)" % (BT_CANAL, "" if anunciado else ", sin anunciar")
+
+
+
+class Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # necesario para WebSocket
+
+    def _permitir_otros(self):
+        # El movil puede tener guardados varios ordenadores y hablar con todos desde la misma pagina.
+        # La clave sigue siendo obligatoria en cada orden.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Expose-Headers", "X-Cursor")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._permitir_otros()
+        self.send_header("Access-Control-Allow-Methods", "POST, GET")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _responder(self, codigo, cuerpo, tipo="application/json"):
+        self.send_response(codigo)
+        self._permitir_otros()
+        self.send_header("Content-Type", tipo + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def do_GET(self):
+        ruta = urlparse(self.path).path
+        if ruta == "/ws":
+            return self._websocket()
+        if ruta in ("/", "/index.html"):
+            self._responder(200, PAGINA, "text/html")
+        else:
+            self._responder(404, b"{}")
+
+    def do_POST(self):
+        ruta = urlparse(self.path).path
+        if ruta not in ("/orden", "/pantalla"):
+            return self._responder(404, b"{}")
+        try:
+            largo = min(int(self.headers.get("Content-Length", 0)), 100000)
+            orden = json.loads(self.rfile.read(largo) or b"{}")
+        except (ValueError, json.JSONDecodeError):
+            return self._responder(400, b'{"error":"datos"}')
+        if not secrets.compare_digest(str(orden.get("k", "")), CLAVE):
+            return self._responder(403, b'{"error":"clave"}')
+        if ruta == "/pantalla":
+            return self._enviar_pantalla(int(orden.get("w", 960)), int(orden.get("q", 70)))
+        try:
+            res = ejecutar(orden)
+        except Exception as e:
+            return self._responder(400, json.dumps({"error": str(e)}).encode())
+        self._responder(200, json.dumps(res).encode())
+
+    # ---- WebSocket: conexion continua para que el raton vaya fluido ----
+    def _ws_enviar(self, obj):
+        datos = json.dumps(obj).encode()
+        n = len(datos)
+        cab = bytes([0x81, n]) if n < 126 else bytes([0x81, 126]) + struct.pack(">H", n)
+        self.wfile.write(cab + datos)
+        self.wfile.flush()
+
+    def _websocket(self):
+        llave = self.headers.get("Sec-WebSocket-Key")
+        if not llave or "websocket" not in self.headers.get("Upgrade", "").lower():
+            return self._responder(400, b"{}")
+        acepto = base64.b64encode(hashlib.sha1(
+            (llave + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", acepto)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        autorizado = False
+        leer = self.rfile.read
+        while True:
+            cab = leer(2)
+            if len(cab) < 2:
+                break
+            op, n = cab[0] & 0x0F, cab[1] & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", leer(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", leer(8))[0]
+            if n > 100000:
+                break
+            mascara = leer(4) if cab[1] & 0x80 else b"\0\0\0\0"
+            datos = bytes(b ^ mascara[i % 4] for i, b in enumerate(leer(n)))
+            if op == 8:  # cerrar
+                break
+            if op == 9:  # ping -> pong
+                self.wfile.write(bytes([0x8A, len(datos)]) + datos)
+                continue
+            if op != 1:
+                continue
+            try:
+                orden = json.loads(datos)
+            except ValueError:
+                continue
+            if not autorizado:
+                if not secrets.compare_digest(str(orden.get("k", "")), CLAVE):
+                    self._ws_enviar({"error": "clave"})
+                    break
+                autorizado = True
+            try:
+                ejecutar(orden)
+                if orden.get("a") in ("mover", "ir", "ping", "seleccionar"):
+                    # Devolver la posicion real del puntero para dibujarlo en el movil
+                    self._ws_enviar({"c": pos_cursor(), "s": orden.get("s")})
+            except Exception:
+                pass
+
+    def _enviar_pantalla(self, ancho, calidad=70):
+        """Envia la pantalla (JPEG; o BMP comprimido si no se puede)."""
+        cuerpo, tipo, gz = imagen_pantalla(ancho, calidad)
+        self.send_response(200)
+        self._permitir_otros()
+        self.send_header("Content-Type", tipo)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("X-Cursor", ",".join(map(str, pos_cursor())))
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def log_message(self, *args):
+        pass  # sin mensajes por cada movimiento
+
+
+def main():
+    ip = IP
+    print()
+    print("  ============================================")
+    print("   MANDO MOVIL funcionando")
+    print("  ============================================")
+    print()
+    print("   En la app Mando PC del movil pulsa 'Anadir ordenador' y escribe:")
+    print()
+    print(f"      Direccion IP:  {ip}")
+    print(f"      Clave:         {CLAVE}")
+    print()
+    print("   (Sin la app: abre el navegador del movil y escribe")
+    print(f"    http://{ip}:{PUERTO}/#{CLAVE} )")
+    print()
+    print("   (Movil y ordenador en la misma red Wi-Fi.)")
+    print("   Para apagar el mando, cierra esta ventana.")
+    print()
+    print(f"   Para encender el PC desde el movil (Wake-on-LAN):")
+    print(f"      MAC: {MAC}     IP: {ip}")
+    print()
+    print("   Bluetooth:", arrancar_bluetooth())
+    print()
+    servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()
