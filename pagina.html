@@ -211,7 +211,7 @@
     <div class="campo">Bluetooth (en casa)
       <div class="btElegido"><span id="pcBtNombre">Ninguno</span><button id="pcBtElegir">Elegir</button><button id="pcBtQuitar" hidden>Quitar</button></div>
       <div id="pcBtLista"></div>
-      <small id="pcBtNota">El ordenador tiene que estar emparejado con el móvil (Ajustes del móvil → Bluetooth).</small></div>
+      <small id="pcBtNota">No hace falta emparejar: al conectarte una vez por Wi-Fi, el móvil aprende el Bluetooth del ordenador.</small></div>
     <label class="campo">Dirección IP (Wi-Fi o desde fuera)<input id="pcHost" placeholder="192.168.1.35" inputmode="decimal" autocomplete="off" autocapitalize="none" spellcheck="false">
       <small>Sale en la ventana de Mando PC del ordenador. Si pones Bluetooth e IP, la app usa el Bluetooth cuando estás cerca y la IP cuando no.</small></label>
     <label class="campo">Clave<input id="pcClave" placeholder="6 letras o números" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
@@ -355,7 +355,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 2;
+const VERSION_PAGINA = 3;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1347,8 +1347,13 @@ async function listarBt() {
   if (l === "permiso") { if (!(await btPermiso())) return toast(MSG_BT.permiso); l = BTN.lista(); }
   if (l === "apagado" || l === "no" || l === "permiso") return toast(MSG_BT[l]);
   const cont = $("pcBtLista"); cont.innerHTML = "";
-  const lista = JSON.parse(l);
-  if (!lista.length) { cont.innerHTML = '<div class="nota">No hay nada emparejado. Empareja el ordenador en Ajustes del móvil → Bluetooth.</div>'; return; }
+  // Primero los ordenadores con Mando PC que el móvil ya conoce (aprende su Bluetooth al
+  // conectarse una vez por Wi-Fi): no hace falta emparejarlos.
+  const conocidos = [];
+  for (const p of PCS) if (p.bt && !conocidos.some((c) => c.dir === p.bt))
+    conocidos.push({ nombre: (p.btNombre || p.nombre) + " · Mando PC", dir: p.bt });
+  const lista = conocidos.concat(JSON.parse(l).filter((d) => !conocidos.some((c) => c.dir.toUpperCase() === String(d.dir).toUpperCase())));
+  if (!lista.length) { cont.innerHTML = '<div class="nota">Conéctate una vez por Wi-Fi (escribe la IP y la clave) y el móvil aprenderá solo el Bluetooth del ordenador. No hace falta emparejarlo.</div>'; return; }
   lista.forEach((d) => {
     const b = document.createElement("button");
     b.textContent = d.nombre; const sm = document.createElement("small"); sm.textContent = d.dir; b.appendChild(sm);
