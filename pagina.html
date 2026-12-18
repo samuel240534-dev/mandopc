@@ -360,7 +360,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 5;
+const VERSION_PAGINA = 6;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -371,7 +371,7 @@ const estado = $("estado");
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
   recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
-  lupa: false, lupaZoom: 3, lupaTam: 130 };
+  lupa: false, lupaZoom: 3, lupaTam: 80 };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -379,6 +379,7 @@ if (!localStorage.getItem("ajustes")) {                 // traer lo que ya tení
   if (localStorage.getItem("sonido") === "no") AJ.sonido = false;
   const v = parseInt(localStorage.getItem("vel")); if (v >= 1 && v <= 6) AJ.vel = v;
 }
+if (![60, 80, 110].includes(AJ.lupaTam)) AJ.lupaTam = 80;   // tamaños antiguos, más grandes
 function guardarAJ() { localStorage.setItem("ajustes", JSON.stringify(AJ)); }
 function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].join(", "); }
 function aplicarAJ() {
@@ -1147,7 +1148,7 @@ function construirAjustes() {
   titulo(c, "Lupa");
   opcionSeg(c, "Lupa en el puntero", SI_NO, "lupa", pintarCursor);
   opcionSeg(c, "Aumento", [[2, "x2"], [3, "x3"], [4, "x4"]], "lupaZoom", pintarCursor);
-  opcionSeg(c, "Tamaño de la lupa", [[100, "Pequeña"], [130, "Media"], [170, "Grande"]], "lupaTam", pintarCursor);
+  opcionSeg(c, "Tamaño de la lupa", [[60, "Pequeña"], [80, "Media"], [110, "Grande"]], "lupaTam", pintarCursor);
   const n3 = document.createElement("div"); n3.className = "nota";
   n3.textContent = "Un círculo que agranda lo que hay alrededor del puntero, para verlo mejor.";
   c.appendChild(n3);
