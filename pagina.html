@@ -232,12 +232,37 @@
   #pcBtLista { display: flex; flex-direction: column; gap: 6px; }
   #pcBtLista button { text-align: left; }
   #pcBtLista button small { display: block; color: var(--suave); font-size: 11px; }
+  /* ===== Estilo: degradado suave + relieve (elegido por Samuel) ===== */
+html, body { background: radial-gradient(120% 55% at 50% 0%, #20252e 0%, #0e1014 60%, #07080a 100%) fixed; }
+header, button.b, .tarjetaPC, .seg, .inicioCab button, #volPop, .campo input {
+  background: linear-gradient(160deg, #2e333c 0%, #1b1e24 55%, #14161a 100%) !important;
+  box-shadow: var(--brillo), 6px 6px 14px rgba(0,0,0,.65), -3px -3px 10px rgba(255,255,255,.05), inset 0 1px 0 rgba(255,255,255,.10) !important; }
+#touchpad { background:
+  radial-gradient(80% 60% at 20% 0%, color-mix(in srgb, var(--acento) 14%, transparent), transparent 70%),
+  linear-gradient(160deg, #15181c 0%, #1c2027 100%) !important;
+  box-shadow: var(--brillo), inset 5px 5px 14px rgba(0,0,0,.7), inset -3px -3px 10px rgba(255,255,255,.04) !important; }
+#botones { background: linear-gradient(180deg, #23272e, #15171b) !important; }
+textarea { background: linear-gradient(180deg, #0f1114, #171a1f) !important; box-shadow: var(--brillo), inset 4px 4px 12px rgba(0,0,0,.7) !important; }
+.pestana.activa { background: linear-gradient(160deg, #3a404a, #252930) !important; box-shadow: 3px 3px 8px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.12); }
+button.ico.enviar, button.azul, button.guardarPC { background: linear-gradient(160deg, color-mix(in srgb, var(--acento) 70%, #fff), var(--acento) 65%) !important; }
+button.brilla, button.b:active { background-image: none !important; }
+
+  /* Pantalla principal: mismo estilo y el logo grande y difuminado en el centro, en el color neón elegido */
+  .icoPC { background: linear-gradient(160deg, #2a2f37, #16191d) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 3px 3px 8px rgba(0,0,0,.5); }
+  #inicio { position: relative; overflow: hidden; }
+  #inicio > *:not(.logoFondo) { position: relative; z-index: 1; }
+  .logoFondo { position: absolute; left: 50%; top: 52%; width: 78vmin; height: 78vmin; transform: translate(-50%, -50%);
+    pointer-events: none; z-index: 0; opacity: .13; filter: blur(5px) drop-shadow(0 0 30px var(--acento));
+    fill: none; stroke: var(--acento); stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; }
+  .logoFondo .relleno { fill: var(--fondo); }
+  .logoFondo .punto { fill: var(--acento); stroke: none; }
 </style>
 </head>
 <body>
 
 <!-- ===== INICIO: elegir ordenador ===== -->
 <section id="inicio" hidden>
+  <svg class="logoFondo" viewBox="0 0 512 512" aria-hidden="true"><rect x="150" y="120" width="270" height="180" rx="26"/><path d="M285 300v50M235 360h100"/><rect x="82" y="215" width="118" height="200" rx="26" class="relleno"/><path d="M122 385h38"/><path d="M250 175a40 40 0 0 1 40 40" opacity=".6"/><path d="M250 140a75 75 0 0 1 75 75" opacity=".4"/><circle cx="252" cy="213" r="12" class="punto"/></svg>
   <div class="inicioCab"><svg class="logoInicio" viewBox="0 0 512 512" aria-hidden="true"><rect x="150" y="120" width="270" height="180" rx="26"/><path d="M285 300v50M235 360h100"/><rect x="82" y="215" width="118" height="200" rx="26" class="relleno"/><path d="M122 385h38"/><path d="M250 175a40 40 0 0 1 40 40" opacity=".6"/><path d="M250 140a75 75 0 0 1 75 75" opacity=".4"/><circle cx="252" cy="213" r="12" class="punto"/></svg><h1>Mis ordenadores</h1><button id="ajustesInicio" aria-label="Ajustes"></button></div>
   <div class="inicioSub">Toca uno para conectarte</div>
   <div id="listaPCs"></div>
@@ -403,7 +428,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 15;
+const VERSION_PAGINA = 16;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
