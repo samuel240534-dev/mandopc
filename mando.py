@@ -345,6 +345,61 @@ if EN_WINDOWS:
         _enviar(_tecla(0x12), _tecla(0x12, 0, TECLA_SUELTA))
         user32.SetForegroundWindow(hwnd)
 
+    user32.GetClassNameW.argtypes = (H, ctypes.c_wchar_p, ctypes.c_int)
+    _discord = {"silenciado": False, "pid": 0}
+
+    def ventana_discord():
+        """La ventana principal de Discord (aunque este minimizada o en la bandeja)."""
+        candidatas = []
+
+        def mirar(hwnd, _):
+            if user32.GetWindowTextLengthW(hwnd) == 0 or user32.GetWindow(hwnd, 4):
+                return True
+            clase = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, clase, 64)
+            if clase.value != "Chrome_WidgetWin_1":
+                return True
+            if os.path.basename(_ruta_proceso(hwnd)).lower() not in ("discord.exe", "discordptb.exe", "discordcanary.exe"):
+                return True
+            candidatas.append(hwnd)
+            return True
+
+        user32.EnumWindows(ENUM_PROC(mirar), None)
+        candidatas.sort(key=lambda h: not user32.IsWindowVisible(h))   # mejor una visible
+        return candidatas[0] if candidatas else None
+
+    def silenciar_discord():
+        """Pulsa Ctrl+Shift+M dentro de Discord (su atajo de silenciar) y vuelve a lo que habia delante."""
+        h = ventana_discord()
+        if not h:
+            return {"ok": False, "error": "Discord no está abierto"}
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value != _discord["pid"]:                    # Discord se ha vuelto a abrir: empieza sin silenciar
+            _discord.update(pid=pid.value, silenciado=False)
+        antes = user32.GetForegroundWindow()
+        estaba_oculta = not user32.IsWindowVisible(h)
+        estaba_min = bool(user32.IsIconic(h))
+        if h != antes:
+            if estaba_oculta:
+                user32.ShowWindow(h, 5)
+            activar_ventana(h)
+            time.sleep(0.25)
+        pulsar_combinacion(["ctrl", "shift", "m"])
+        _discord["silenciado"] = not _discord["silenciado"]
+        if h != antes:
+            time.sleep(0.15)
+            if estaba_oculta:
+                user32.ShowWindow(h, 0)                      # volver a la bandeja
+            elif estaba_min:
+                user32.ShowWindow(h, 6)                      # volver a minimizar
+            if antes and user32.IsWindow(antes):
+                activar_ventana(antes)
+        return {"ok": True, "silenciado": _discord["silenciado"]}
+
+    def discord_abierto():
+        return ventana_discord() is not None
+
     def ir_a(fx, fy):
         """Mueve el puntero a una posicion de la pantalla (0..1)."""
         x = int(min(max(fx, 0.0), 1.0) * 65535)
@@ -392,6 +447,16 @@ else:
 
     def activar_ventana(hwnd):
         print("  [prueba] activar", hwnd)
+
+    _discord = {"silenciado": False}
+
+    def silenciar_discord():
+        _discord["silenciado"] = not _discord["silenciado"]
+        print("  [prueba] Discord silenciado:", _discord["silenciado"])
+        return {"ok": True, "silenciado": _discord["silenciado"]}
+
+    def discord_abierto():
+        return True
 
 MOVER, IZQ_ABAJO, IZQ_ARRIBA, DER_ABAJO, DER_ARRIBA, RUEDA = 0x1, 0x2, 0x4, 0x8, 0x10, 0x800
 TECLA_EXTENDIDA, TECLA_SUELTA, TECLA_UNICODE = 0x1, 0x2, 0x4
@@ -491,7 +556,10 @@ def ejecutar(orden):
         _enviar(_raton(IZQ_ARRIBA))
         boton_mantenido = False
     elif a == "programas":
-        return {"ok": True, "programas": programas_recientes(2)}
+        return {"ok": True, "programas": programas_recientes(2), "discord": discord_abierto(),
+                "silenciado": _discord.get("silenciado", False)}
+    elif a == "discord_micro":
+        return silenciar_discord()
     elif a == "activar":
         activar_ventana(int(orden.get("id", 0)))
         return {"ok": True, "programas": programas_recientes(2)}

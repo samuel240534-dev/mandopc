@@ -60,6 +60,11 @@
     white-space: nowrap; overflow: hidden; }
   #recientes .letra { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--sup2); color: var(--texto);
     display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
+  #recientes.conMicro { grid-template-columns: 1fr auto 1fr; align-items: center; }
+  #recientes button.micro { width: 50px; height: 50px; min-height: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  #recientes button.micro svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; }
+  #recientes button.micro.mudo { border-color: #ff4d6d; color: #ff4d6d; box-shadow: 0 0 10px rgba(255, 77, 109, .55); }
   #recientes .nom { overflow: hidden; text-overflow: ellipsis; }
   #recientes .vacio { color: var(--suave); font-size: 13px; grid-column: 1 / -1; text-align: center; padding: 6px; }
   #rueda { width: 52px; border-left: 1px solid var(--bordeSuave); touch-action: none;
@@ -150,6 +155,17 @@
   #inicio { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   #inicio[hidden] { display: none; }
   .inicioCab { display: flex; align-items: center; padding: 22px 16px 6px; }
+  .logoInicio { width: 46px; height: 46px; margin-right: 10px; fill: none; stroke: var(--acento); stroke-width: 26;
+    stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px var(--acento)); }
+  .logoInicio .relleno { fill: var(--fondo); }
+  .logoInicio .punto { fill: var(--acento); stroke: none; }
+  body.letra1 { --letra: 1.15; } body.letra2 { --letra: 1.3; }
+  body.letra1 .pestana, body.letra2 .pestana, body.letra1 button.b, body.letra2 button.b { font-size: calc(15px * var(--letra)); }
+  body.letra1 button.ico span, body.letra2 button.ico span { font-size: calc(11px * var(--letra)); }
+  body.letra1 h3, body.letra2 h3 { font-size: calc(12px * var(--letra)); }
+  body.letra1 textarea, body.letra2 textarea, body.letra1 button.frase, body.letra2 button.frase { font-size: calc(16px * var(--letra)); }
+  body.letra1 #estado, body.letra2 #estado, body.letra1 .opcion > span, body.letra2 .opcion > span,
+  body.letra1 .inicioSub, body.letra2 .inicioSub, body.letra1 #aviso, body.letra2 #aviso { font-size: calc(14px * var(--letra)); }
   .inicioCab h1 { flex: 1; margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
   .inicioCab button { width: 48px; height: 48px; border: 1px solid var(--borde); border-radius: 12px; background: var(--sup);
     color: var(--texto); box-shadow: var(--brillo); display: flex; align-items: center; justify-content: center; }
@@ -208,7 +224,7 @@
 
 <!-- ===== INICIO: elegir ordenador ===== -->
 <section id="inicio" hidden>
-  <div class="inicioCab"><h1>Mis ordenadores</h1><button id="ajustesInicio" aria-label="Ajustes"></button></div>
+  <div class="inicioCab"><svg class="logoInicio" viewBox="0 0 512 512" aria-hidden="true"><rect x="150" y="120" width="270" height="180" rx="26"/><path d="M285 300v50M235 360h100"/><rect x="82" y="215" width="118" height="200" rx="26" class="relleno"/><path d="M122 385h38"/><path d="M250 175a40 40 0 0 1 40 40" opacity=".6"/><path d="M250 140a75 75 0 0 1 75 75" opacity=".4"/><circle cx="252" cy="213" r="12" class="punto"/></svg><h1>Mis ordenadores</h1><button id="ajustesInicio" aria-label="Ajustes"></button></div>
   <div class="inicioSub">Toca uno para conectarte</div>
   <div id="listaPCs"></div>
   <button id="anadirPC"></button>
@@ -373,7 +389,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 10;
+const VERSION_PAGINA = 11;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -384,7 +400,7 @@ const estado = $("estado");
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
   recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
-  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false };
+  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false, letra: 0 };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -407,6 +423,8 @@ function aplicarAJ() {
   st.setProperty("--bordeSuave", "rgba(" + rgb + ", .45)");
   st.setProperty("--brilloIn", "rgba(" + rgb + ", " + [0, .08, .16][AJ.brillo] + ")");
   document.body.classList.toggle("grande", AJ.grande);
+  document.body.classList.toggle("letra1", AJ.letra === 1);
+  document.body.classList.toggle("letra2", AJ.letra === 2);
   document.body.style.setProperty("--alto", AJ.alto + "%");
   $("botones").style.display = AJ.botonesClic ? "" : "none";
   $("recientes").style.display = AJ.recientes ? "" : "none";
@@ -732,9 +750,30 @@ document.querySelectorAll("[data-boton]").forEach((b) => {
 });
 
 // ---- Últimos programas usados en el PC: un toque para cambiar a ellos ----
+// Botón redondo del micro de Discord (entre los dos programas): un toque = silenciar / activar
+const MICRO = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
+const MICRO_NO = MICRO + '<path d="M4 4l16 16"/>';
+let discordAbierto = false, discordMudo = false;
+function botonMicro() {
+  const b = document.createElement("button");
+  b.className = "b micro" + (discordMudo ? " mudo" : "");
+  b.setAttribute("aria-label", discordMudo ? "Discord: activar micro" : "Discord: silenciar micro");
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (discordMudo ? MICRO_NO : MICRO) + "</svg>";
+  b.onclick = async () => {
+    vibrar();
+    const r = await orden({ a: "discord_micro" });
+    if (!r) return;
+    if (!r.ok) { toast(r.error || "No se pudo"); return; }
+    discordMudo = !!r.silenciado;
+    toast(discordMudo ? "Micro de Discord silenciado" : "Micro de Discord activado");
+    b.replaceWith(botonMicro());
+  };
+  return b;
+}
 function pintarProgramas(lista) {
   const cont = $("recientes");
   cont.innerHTML = "";
+  cont.classList.toggle("conMicro", discordAbierto);
   if (!lista || !lista.length) { cont.innerHTML = '<div class="vacio">Aquí saldrán los últimos programas que uses</div>'; return; }
   lista.forEach((pr) => {
     const b = document.createElement("button");
@@ -746,16 +785,22 @@ function pintarProgramas(lista) {
       vibrar();
       const r = await orden({ a: "activar", id: pr.id });
       if (r && r.programas) pintarProgramas(r.programas);
+      cargarProgramas();
     };
     cont.appendChild(b);
   });
+  if (discordAbierto) {
+    while (cont.querySelectorAll("button:not(.micro)").length < 2) cont.appendChild(document.createElement("span"));
+    cont.children[0].after(botonMicro());
+  }
 }
 let ultimaLista = "";
 async function cargarProgramas() {
   if (!clave || document.hidden) return;
   const r = await orden({ a: "programas" });
   if (r && r.programas) {
-    const txt = JSON.stringify(r.programas);
+    discordAbierto = !!r.discord; discordMudo = !!r.silenciado;
+    const txt = JSON.stringify([r.programas, discordAbierto, discordMudo]);
     if (txt !== ultimaLista) { ultimaLista = txt; pintarProgramas(r.programas); }
   }
 }
@@ -1129,7 +1174,27 @@ function centrarEnCursor(soloSiSale) {
   visor.scrollTop = y - vh / 2;
 }
 
+// Mantener el dedo quieto sobre la imagen 0,6 s = clic derecho (menú del ratón)
+let imgLargo = null, imgFueLargo = false, imgIni = null;
+img.addEventListener("pointerdown", (e) => {
+  imgFueLargo = false; imgIni = [e.clientX, e.clientY];
+  clearTimeout(imgLargo);
+  imgLargo = setTimeout(() => {
+    imgFueLargo = true; vibrarMs(35);
+    clicImagen(imgIni[0], imgIni[1], "derecho");
+  }, 600);
+});
+img.addEventListener("pointermove", (e) => {
+  if (imgIni && Math.hypot(e.clientX - imgIni[0], e.clientY - imgIni[1]) > 12) clearTimeout(imgLargo);
+});
+["pointerup", "pointercancel", "pointerleave"].forEach((ev) => img.addEventListener(ev, () => clearTimeout(imgLargo)));
+img.addEventListener("contextmenu", (e) => e.preventDefault());
 img.addEventListener("click", (e) => {
+  if (imgFueLargo) { imgFueLargo = false; return; }
+  clicImagen(e.clientX, e.clientY, modo);
+});
+function clicImagen(cx, cy, tipo) {
+  const e = { clientX: cx, clientY: cy };
   const r = img.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
   clicConSonido();
@@ -1139,8 +1204,8 @@ img.addEventListener("click", (e) => {
   p.style.top = (e.clientY - visor.getBoundingClientRect().top + visor.scrollTop) + "px";
   visor.appendChild(p); setTimeout(() => p.remove(), 700);
   if (srv) { sinConfirmar = []; srv.x = x * srv.sw; srv.y = y * srv.sh; pintarCursor(); }
-  orden({ a: "ir", x, y, clic: modo }).then((r) => { if (r && r.c) posServidor(r.c); });
-});
+  orden({ a: "ir", x, y, clic: tipo }).then((r) => { if (r && r.c) posServidor(r.c); });
+}
 
 function toast(t) {
   let el = $("aviso");
@@ -1306,6 +1371,7 @@ function construirAjustes() {
   op.appendChild(col); c.appendChild(op);
   opcionSeg(c, "Brillo del neón", [[0, "Nada"], [1, "Suave"], [2, "Fuerte"]], "brillo");
   opcionSeg(c, "Tamaño de los botones", [[false, "Normales"], [true, "Grandes"]], "grande");
+  opcionSeg(c, "Tamaño de la letra", [[0, "Normal"], [1, "Grande"], [2, "Muy grande"]], "letra");
 
   titulo(c, "Ratón");
   opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
