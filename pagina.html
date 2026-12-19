@@ -11,6 +11,10 @@
   /* Estilo minimalista: fondo oscuro, botones planos, un solo color de acento */
   :root { --fondo: #0b0d10; --sup: #16191d; --sup2: #23272d; --texto: #e6e8eb; --suave: #8b929a; --acento: #9d5cff; --borde: #9d5cff; --tinte: rgba(157, 92, 255, .22); --brillo: 0 0 7px rgba(157, 92, 255, .45); --bordeSuave: rgba(157, 92, 255, .45); --brilloIn: rgba(157, 92, 255, .08); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* Que no se pueda marcar ningún texto al mantener pulsado (solo donde se escribe) */
+  * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  img, svg { -webkit-user-drag: none; }
+  textarea, input { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; background: var(--fondo); color: var(--texto);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
@@ -399,12 +403,14 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 14;
+const VERSION_PAGINA = 15;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
 
 const $ = (id) => document.getElementById(id);
+document.addEventListener("selectstart", (e) => { if (!e.target.closest || !e.target.closest("textarea, input")) e.preventDefault(); });
+document.addEventListener("contextmenu", (e) => { if (!e.target.closest || !e.target.closest("textarea, input")) e.preventDefault(); });
 const estado = $("estado");
 
 // ---- Ajustes (se guardan en el móvil) ----
