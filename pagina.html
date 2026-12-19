@@ -256,6 +256,13 @@ button.brilla, button.b:active { background-image: none !important; }
     fill: none; stroke: var(--acento); stroke-width: 26; stroke-linecap: round; stroke-linejoin: round; }
   .logoFondo .relleno { fill: var(--fondo); }
   .logoFondo .punto { fill: var(--acento); stroke: none; }
+  #burbujaVol { position: fixed; z-index: 9; transform: translateX(-50%); width: 46px; height: 150px; border-radius: 23px;
+    border: 1px solid var(--borde); background: linear-gradient(160deg, #2e333c, #14161a); box-shadow: var(--brillo), 0 8px 24px rgba(0,0,0,.6);
+    overflow: hidden; pointer-events: none; }
+  #burbujaVol i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(0deg, var(--acento), color-mix(in srgb, var(--acento) 55%, transparent));
+    box-shadow: 0 0 14px var(--acento); }
+  #burbujaVol span { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-weight: 700; font-size: 15px; color: #fff;
+    text-shadow: 0 1px 3px rgba(0,0,0,.8); }
 </style>
 </head>
 <body>
@@ -428,7 +435,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 16;
+const VERSION_PAGINA = 17;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -805,6 +812,7 @@ const svgDe = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg
 // Un toque hace una cosa y mantener 0,6 s otra
 function tocarOMantener(b, corto, largo) {
   let t = null, fue = false;
+  b._cancelarMantener = () => clearTimeout(t);
   b.addEventListener("pointerdown", () => { fue = false; clearTimeout(t); t = setTimeout(() => { fue = true; vibrarMs(35); largo(); }, 600); });
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(t)));
   b.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -838,6 +846,22 @@ function botonMicro() {
 function botonVolumen() {
   const b = botonRedondo("vol", pcMudo, pcMudo ? VOL_NO : VOL_SI, pcMudo ? "Devolver el sonido del PC" : "Volumen del PC");
   b.id = "botonVol";
+  // Deslizar el dedo arriba o abajo sobre el botón = subir o bajar el volumen sin abrir la barra
+  let y0 = null, n0 = 0, arrastra = false;
+  b.style.touchAction = "none";
+  b.addEventListener("pointerdown", (e) => { y0 = e.clientY; arrastra = false; n0 = pcVolumen ?? 50; try { b.setPointerCapture(e.pointerId); } catch (_) {} });
+  b.addEventListener("pointermove", (e) => {
+    if (y0 === null) return;
+    const dy = y0 - e.clientY;
+    if (!arrastra && Math.abs(dy) < 10) return;
+    if (!arrastra) { arrastra = true; b._cancelarMantener(); vibrar(); cerrarVolumen(); }
+    const n = Math.max(0, Math.min(100, Math.round(n0 + dy * 0.6)));
+    if (n !== pcVolumen) { if ((n % 10 === 0) || n === 0 || n === 100) vibrarMs(6); pcVolumen = n; mandarVolumen(n); }
+    burbujaVol(b, n);
+  });
+  const fin = () => { y0 = null; if (arrastra) setTimeout(() => { const bb = $("burbujaVol"); if (bb) bb.remove(); }, 700); };
+  b.addEventListener("pointerup", fin); b.addEventListener("pointercancel", fin);
+  b.addEventListener("click", (e) => { if (arrastra) { arrastra = false; e.stopImmediatePropagation(); } });
   tocarOMantener(b, () => abrirVolumen(b), async () => {
     const r = await orden({ a: "volumen_mudo" });
     if (!r || !r.ok) return;
@@ -846,6 +870,16 @@ function botonVolumen() {
     cerrarVolumen(); b.replaceWith(botonVolumen());
   });
   return b;
+}
+// Burbuja con el % mientras deslizas sobre el botón
+function burbujaVol(b, n) {
+  let el = $("burbujaVol");
+  if (!el) { el = document.createElement("div"); el.id = "burbujaVol"; el.innerHTML = "<i></i><span></span>"; document.body.appendChild(el); }
+  const r = b.getBoundingClientRect();
+  el.style.left = (r.left + r.width / 2) + "px";
+  el.style.bottom = (window.innerHeight - r.top + 10) + "px";
+  el.querySelector("i").style.height = n + "%";
+  el.querySelector("span").textContent = n;
 }
 // Barrita de volumen (sale encima del botón)
 let volEnvio = null, volPendiente = null;
