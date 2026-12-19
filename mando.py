@@ -368,7 +368,143 @@ if EN_WINDOWS:
         candidatas.sort(key=lambda h: not user32.IsWindowVisible(h))   # mejor una visible
         return candidatas[0] if candidatas else None
 
+    # ---- Discord: leer y cambiar el micro de verdad (UI Automation) ----
+    # Un PowerShell se queda abierto y toca los botones "Silenciar" y "Ensordecer"
+    # de Discord sin traerlo delante. Si no puede, se usan los atajos de teclado.
+    _DISCORD_PS = r'''
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace MandoPC -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
+$A = [Windows.Automation.AutomationElement]
+$TP = [Windows.Automation.TogglePattern]::Pattern
+$cache = @{ h = 0; mic = $null; sordo = $null }
+$sabido = @{ h = 0; mic = $false; sordo = $false }
+$NM = '^(Silenciar|Mute|Unmute|Activar micr.*|Desactivar silencio)$'
+$NS = '^(Ensordecer|Deafen|Undeafen|Dejar de ensordecer|Desensordecer)$'
+
+function Buscar($h) {
+    $root = $A::FromHandle([IntPtr]$h)
+    $cond = New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+    for ($i = 0; $i -lt 4; $i++) {
+        # La primera vez que se pregunta, Discord (Chromium) aun no ha construido su arbol: esperar
+        $bs = $root.FindAll([Windows.Automation.TreeScope]::Descendants, $cond)
+        $clase = @(); $mic = $null; $sor = $null
+        foreach ($b in $bs) {
+            $c = $b.Current.ClassName; $n = $b.Current.Name
+            if ($c -like '*audioButtonWithMenu*') { $clase += $b }
+            if (-not $mic -and $n -match $NM) { $mic = $b }
+            if (-not $sor -and $n -match $NS) { $sor = $b }
+        }
+        if ($clase.Count -ge 2) { $mic = $clase[0]; $sor = $clase[1] }
+        if ($mic -and $sor) { $cache.h = $h; $cache.mic = $mic; $cache.sordo = $sor; return $true }
+        Start-Sleep -Milliseconds 700
+    }
+    return $false
+}
+function Vivo { try { $null = $cache.mic.Current.Name; $null = $cache.sordo.Current.Name; return $true } catch { return $false } }
+function Leer($el) { return ($el.GetCurrentPattern($TP).Current.ToggleState -eq [Windows.Automation.ToggleState]::On) }
+function Salir($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
+
+while ($null -ne ($linea = [Console]::In.ReadLine())) {
+    try {
+        $cmd, $hs = $linea.Split(' ')
+        $h = [int64]$hs
+        if ($cache.h -ne $h -or -not (Vivo)) {
+            if (-not (Buscar $h)) { Salir @{ ok = $false; error = 'botones no encontrados' }; continue }
+        }
+        # Minimizado o en la bandeja, Discord no actualiza lo que se lee: entonces se lleva la cuenta
+        $fiable = [MandoPC.U]::IsWindowVisible([IntPtr]$h) -and -not [MandoPC.U]::IsIconic([IntPtr]$h)
+        if ($fiable -or $sabido.h -ne $h) { $sabido.h = $h; $sabido.mic = Leer $cache.mic; $sabido.sordo = Leer $cache.sordo }
+        if ($cmd -eq 'micro' -or $cmd -eq 'sordo') {
+            $el = if ($cmd -eq 'micro') { $cache.mic } else { $cache.sordo }
+            $antes = Leer $el
+            $el.GetCurrentPattern($TP).Toggle()
+            if ($fiable) {
+                $sw = [Diagnostics.Stopwatch]::StartNew()
+                while ($sw.ElapsedMilliseconds -lt 1500 -and (Leer $el) -eq $antes) { Start-Sleep -Milliseconds 40 }
+                Start-Sleep -Milliseconds 60
+                $sabido.mic = Leer $cache.mic; $sabido.sordo = Leer $cache.sordo
+            } elseif ($cmd -eq 'micro') {
+                if ($sabido.sordo) { $sabido.sordo = $false; $sabido.mic = $false } else { $sabido.mic = -not $sabido.mic }
+            } else {
+                $sabido.sordo = -not $sabido.sordo
+            }
+        }
+        Salir @{ ok = $true; silenciado = [bool]($sabido.mic -or $sabido.sordo); sordo = [bool]$sabido.sordo; fiable = [bool]$fiable }
+    } catch {
+        $cache.h = 0
+        Salir @{ ok = $false; error = "$_" }
+    }
+}
+'''
+    _uia = {"p": None, "cola": None}
+    _uia_cerrojo = threading.Lock()
+
+    def _discord_uia(cmd):
+        import queue
+        h = ventana_discord()
+        if not h:
+            return None
+        with _uia_cerrojo:
+            for _ in range(2):
+                p = _uia["p"]
+                if p is None or p.poll() is not None:
+                    try:
+                        cod = base64.b64encode(_DISCORD_PS.encode("utf-16-le")).decode()
+                        p = subprocess.Popen(
+                            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                             "-EncodedCommand", cod],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            creationflags=0x08000000, text=True, encoding="utf-8", errors="replace")
+                    except OSError:
+                        return None
+                    cola = queue.Queue()
+
+                    def leer(pp=p, cc=cola):
+                        for linea in pp.stdout:
+                            cc.put(linea)
+                        cc.put(None)
+                    threading.Thread(target=leer, daemon=True).start()
+                    _uia.update(p=p, cola=cola)
+                try:
+                    p.stdin.write("%s %d\n" % (cmd, h))
+                    p.stdin.flush()
+                    linea = _uia["cola"].get(timeout=12)
+                    if linea is None:
+                        raise OSError
+                    return json.loads(linea)
+                except Exception:
+                    try:
+                        p.kill()
+                    except OSError:
+                        pass
+                    _uia["p"] = None
+            return None
+
+    def _apuntar(r):
+        _discord.update(silenciado=bool(r.get("silenciado")), sordo=bool(r.get("sordo")))
+        return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
+
     def silenciar_discord():
+        r = _discord_uia("micro")
+        if r and r.get("ok"):
+            return _apuntar(r)
+        return _silenciar_con_tecla()
+
+    def ensordecer_discord():
+        r = _discord_uia("sordo")
+        if r and r.get("ok"):
+            return _apuntar(r)
+        return _ensordecer_con_tecla()
+
+    def estado_discord():
+        r = _discord_uia("estado")
+        if r and r.get("ok"):
+            return _apuntar(r)
+        return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
+
+    def _silenciar_con_tecla():
         """Ctrl+Shift+M en Discord: silenciar / activar el micro."""
         r = _tecla_discord(["ctrl", "shift", "m"])
         if r is None:
@@ -377,17 +513,14 @@ if EN_WINDOWS:
             _discord.update(sordo=False, silenciado=False)
         else:
             _discord["silenciado"] = not _discord["silenciado"]
-        return estado_discord()
+        return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
 
-    def ensordecer_discord():
+    def _ensordecer_con_tecla():
         """Ctrl+Shift+D en Discord: no oyes a nadie y nadie te oye."""
         r = _tecla_discord(["ctrl", "shift", "d"])
         if r is None:
             return {"ok": False, "error": "Discord no está abierto"}
         _discord["sordo"] = not _discord["sordo"]
-        return estado_discord()
-
-    def estado_discord():
         return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
 
     def _tecla_discord(teclas):
@@ -677,8 +810,10 @@ def ejecutar(orden):
         boton_mantenido = False
     elif a == "programas":
         v = volumen()
-        return {"ok": True, "programas": programas_recientes(2), "discord": discord_abierto(),
-                "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"],
+        hay_discord = discord_abierto()
+        d = estado_discord() if hay_discord else {"silenciado": False, "sordo": False}
+        return {"ok": True, "programas": programas_recientes(2), "discord": hay_discord,
+                "silenciado": d["silenciado"], "sordo": d["sordo"],
                 "volumen": v.get("nivel"), "mudo_pc": v.get("mudo")}
     elif a == "discord_micro":
         return silenciar_discord()
