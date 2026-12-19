@@ -471,8 +471,9 @@ function Salir($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); 
 
 $padre = __PADRE__
 $quieto = [Diagnostics.Stopwatch]::StartNew()
+$lector = New-Object IO.StreamReader([Console]::OpenStandardInput())
 while ($true) {
-    $tarea = [Console]::In.ReadLineAsync()
+    $tarea = $lector.ReadLineAsync()
     while (-not $tarea.Wait(5000)) {
         # Nadie lo usa en 3 minutos, o el mando se ha cerrado: cerrarse para no gastar memoria
         if ($quieto.Elapsed.TotalSeconds -gt 180 -or -not (Get-Process -Id $padre -ErrorAction SilentlyContinue)) { exit }
