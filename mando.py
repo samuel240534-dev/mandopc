@@ -136,27 +136,90 @@ if EN_WINDOWS:
     def tamano_pantalla():
         return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
 
-    def capturar(ancho):
-        """Devuelve (ancho, alto, pixeles BGR de arriba a abajo)."""
-        seguir_escritorio()
-        sw, sh = tamano_pantalla()
-        w = max(4, min(ancho, sw) // 4 * 4)
-        h = max(1, round(sh * w / sw))
-        pantalla = user32.GetDC(None)
-        memoria = gdi32.CreateCompatibleDC(pantalla)
-        imagen = gdi32.CreateCompatibleBitmap(pantalla, w, h)
-        anterior = gdi32.SelectObject(memoria, imagen)
-        gdi32.SetStretchBltMode(memoria, 4)  # HALFTONE: reduce con buena calidad
-        gdi32.SetBrushOrgEx(memoria, 0, 0, None)
-        gdi32.StretchBlt(memoria, 0, 0, w, h, pantalla, 0, 0, sw, sh, 0x00CC0020)
-        gdi32.SelectObject(memoria, anterior)
+    gdi32.BitBlt.argtypes = (H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                             H, ctypes.c_int, ctypes.c_int, wintypes.DWORD)
+    gdi32.CreateDIBSection.argtypes = (H, ctypes.c_void_p, wintypes.UINT,
+                                       ctypes.POINTER(ctypes.c_void_p), H, wintypes.DWORD)
+    gdi32.CreateDIBSection.restype = H
+    _memcmp = ctypes.cdll.msvcrt.memcmp
+    _memcmp.argtypes, _memcmp.restype = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t), ctypes.c_int
+
+    # Captura con memoria reutilizada (antes se creaba y se borraba todo en cada imagen):
+    #  1) se copia la pantalla tal cual (barato) y se compara con la anterior;
+    #  2) solo si algo ha cambiado se reduce al tamano del movil (lo que mas gasta).
+    _cap = {"tam": None, "lienzos": [], "turno": 0, "version": 0, "red": {}, "uso": 0.0}
+    _cap_cerrojo = threading.Lock()
+
+    def _lienzo(w, h):
         bmi = BITMAPINFOHEADER(biSize=40, biWidth=w, biHeight=-h, biPlanes=1, biBitCount=24)
-        buf = ctypes.create_string_buffer(w * 3 * h)
-        gdi32.GetDIBits(memoria, imagen, 0, h, buf, ctypes.byref(bmi), 0)
-        gdi32.DeleteObject(imagen)
-        gdi32.DeleteDC(memoria)
+        p = ctypes.c_void_p()
+        pantalla = user32.GetDC(None)
+        bm = gdi32.CreateDIBSection(pantalla, ctypes.byref(bmi), 0, ctypes.byref(p), None, 0)
+        dc = gdi32.CreateCompatibleDC(pantalla)
         user32.ReleaseDC(None, pantalla)
-        return w, h, buf.raw
+        if not bm or not dc or not p.value:
+            if bm:
+                gdi32.DeleteObject(bm)
+            if dc:
+                gdi32.DeleteDC(dc)
+            raise OSError("no hay memoria para la captura")
+        return {"dc": dc, "bm": bm, "antes": gdi32.SelectObject(dc, bm), "p": p.value,
+                "paso": (w * 3 + 3) & ~3}
+
+    def _soltar_lienzos():
+        for l in _cap["lienzos"] + [r[0] for r in _cap["red"].values()]:
+            gdi32.SelectObject(l["dc"], l["antes"])
+            gdi32.DeleteObject(l["bm"])
+            gdi32.DeleteDC(l["dc"])
+        _cap.update(tam=None, lienzos=[], red={})
+
+    def soltar_captura(despues_de=60):
+        """Cuando nadie mira la pantalla un rato, devolver esa memoria al PC."""
+        with _cap_cerrojo:
+            if _cap["tam"] and time.time() - _cap["uso"] > despues_de:
+                _soltar_lienzos()
+
+    def capturar(ancho):
+        """Devuelve (ancho, alto, pixeles BGR de arriba a abajo).
+        Si la pantalla no ha cambiado devuelve el mismo objeto que la vez anterior."""
+        seguir_escritorio()
+        with _cap_cerrojo:
+            _cap["uso"] = time.time()
+            sw, sh = tamano_pantalla()
+            if _cap["tam"] != (sw, sh):
+                _soltar_lienzos()
+                _cap["lienzos"] = [_lienzo(sw, sh), _lienzo(sw, sh)]
+                _cap["tam"] = (sw, sh)
+                _cap["version"] += 1
+            actual = _cap["lienzos"][_cap["turno"]]
+            nuevo = _cap["lienzos"][1 - _cap["turno"]]
+            pantalla = user32.GetDC(None)
+            gdi32.BitBlt(nuevo["dc"], 0, 0, sw, sh, pantalla, 0, 0, 0x00CC0020)
+            user32.ReleaseDC(None, pantalla)
+            gdi32.GdiFlush()
+            if _memcmp(nuevo["p"], actual["p"], nuevo["paso"] * sh) != 0:
+                _cap["turno"] = 1 - _cap["turno"]
+                _cap["version"] += 1
+                actual = nuevo
+            w = max(4, min(ancho, sw) // 4 * 4)
+            h = max(1, round(sh * w / sw))
+            r = _cap["red"].get(w)
+            if r and r[1] == _cap["version"]:
+                return w, h, r[2]
+            if not r and len(_cap["red"]) >= 3:          # tamanos que ya no se usan
+                for l, _, _ in _cap["red"].values():
+                    gdi32.SelectObject(l["dc"], l["antes"])
+                    gdi32.DeleteObject(l["bm"])
+                    gdi32.DeleteDC(l["dc"])
+                _cap["red"] = {}
+            l = r[0] if r else _lienzo(w, h)
+            gdi32.SetStretchBltMode(l["dc"], 4)  # HALFTONE: reduce con buena calidad
+            gdi32.SetBrushOrgEx(l["dc"], 0, 0, None)
+            gdi32.StretchBlt(l["dc"], 0, 0, w, h, actual["dc"], 0, 0, sw, sh, 0x00CC0020)
+            gdi32.GdiFlush()
+            datos = ctypes.string_at(l["p"], w * 3 * h)
+            _cap["red"][w] = (l, _cap["version"], datos)
+            return w, h, datos
 
     user32.LoadCursorW.argtypes, user32.LoadCursorW.restype = (H, ctypes.c_void_p), H
     CURSOR_TEXTO = user32.LoadCursorW(None, ctypes.c_void_p(32513))  # el cursor en forma de "I"
@@ -406,7 +469,17 @@ function Vivo { try { $null = $cache.mic.Current.Name; $null = $cache.sordo.Curr
 function Leer($el) { return ($el.GetCurrentPattern($TP).Current.ToggleState -eq [Windows.Automation.ToggleState]::On) }
 function Salir($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress)); [Console]::Out.Flush() }
 
-while ($null -ne ($linea = [Console]::In.ReadLine())) {
+$padre = __PADRE__
+$quieto = [Diagnostics.Stopwatch]::StartNew()
+while ($true) {
+    $tarea = [Console]::In.ReadLineAsync()
+    while (-not $tarea.Wait(5000)) {
+        # Nadie lo usa en 3 minutos, o el mando se ha cerrado: cerrarse para no gastar memoria
+        if ($quieto.Elapsed.TotalSeconds -gt 180 -or -not (Get-Process -Id $padre -ErrorAction SilentlyContinue)) { exit }
+    }
+    $linea = $tarea.Result
+    if ($null -eq $linea) { exit }
+    $quieto.Restart()
     try {
         $cmd, $hs = $linea.Split(' ')
         $h = [int64]$hs
@@ -451,7 +524,7 @@ while ($null -ne ($linea = [Console]::In.ReadLine())) {
                 p = _uia["p"]
                 if p is None or p.poll() is not None:
                     try:
-                        cod = base64.b64encode(_DISCORD_PS.encode("utf-16-le")).decode()
+                        cod = base64.b64encode(_DISCORD_PS.replace("__PADRE__", str(os.getpid())).encode("utf-16-le")).decode()
                         p = subprocess.Popen(
                             ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                              "-EncodedCommand", cod],
@@ -930,6 +1003,13 @@ def vigilar_red():
                 IP, MAC = ip, mac_de(ip)
         except Exception:
             pass
+        if EN_WINDOWS:
+            try:
+                soltar_captura()
+                if not _ultimas_jpeg or time.time() - _cap["uso"] > 60:
+                    _ultimas_jpeg.clear()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------------
@@ -1042,14 +1122,51 @@ if EN_WINDOWS:
         _CLSID_JPEG = _guid("557cf401-1a04-11d3-9a73-0000f81ef32e")
         _CALIDAD = _guid("1d5be4b5-fa4a-452d-9cdd-5db35105e7eb")
         _TEMP = os.path.join(tempfile.gettempdir(), "mandopc_%d.jpg" % os.getpid())
+        gdiplus.GdipSaveImageToStream.argtypes = (ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        _ole32 = ctypes.WinDLL("ole32")
+        _ole32.CreateStreamOnHGlobal.argtypes = (ctypes.c_void_p, wintypes.BOOL, ctypes.POINTER(ctypes.c_void_p))
+        _ole32.GetHGlobalFromStream.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        _k32 = ctypes.WinDLL("kernel32")
+        _k32.GlobalLock.argtypes, _k32.GlobalLock.restype = (ctypes.c_void_p,), ctypes.c_void_p
+        _k32.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+        _SEEK = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_longlong, wintypes.DWORD,
+                                   ctypes.POINTER(ctypes.c_ulonglong))
+        _RELEASE = ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)
     except Exception:
         _jpeg_ok = False
+
+
+_en_memoria = [True]
+
+
+def _guardar_en_memoria(bmp, params):
+    """JPEG directamente a memoria (antes se escribia un archivo temporal en cada imagen)."""
+    flujo = ctypes.c_void_p()
+    if _ole32.CreateStreamOnHGlobal(None, True, ctypes.byref(flujo)) != 0:
+        raise OSError("flujo")
+    tabla = ctypes.cast(flujo, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    try:
+        if gdiplus.GdipSaveImageToStream(bmp, flujo, ctypes.byref(_CLSID_JPEG), ctypes.byref(params)) != 0:
+            raise OSError("jpeg")
+        largo = ctypes.c_ulonglong()
+        if _SEEK(tabla[5])(flujo, 0, 1, ctypes.byref(largo)) != 0:      # posicion actual = tamano
+            raise OSError("seek")
+        hg = ctypes.c_void_p()
+        if _ole32.GetHGlobalFromStream(flujo, ctypes.byref(hg)) != 0:
+            raise OSError("hglobal")
+        p = _k32.GlobalLock(hg)
+        try:
+            return ctypes.string_at(p, largo.value)
+        finally:
+            _k32.GlobalUnlock(hg)
+    finally:
+        _RELEASE(tabla[2])(flujo)
 
 
 def _a_jpeg(w, h, pixeles, calidad):
     """Convierte pixeles BGR (de arriba a abajo, filas multiplo de 4) a JPEG."""
     with _jpeg_cerrojo:
-        buf = ctypes.create_string_buffer(pixeles, len(pixeles))
+        buf = ctypes.c_char_p(pixeles)          # sin copiar los pixeles
         bmp = ctypes.c_void_p()
         # 0x21808 = 24 bits por pixel (BGR)
         if gdiplus.GdipCreateBitmapFromScan0(w, h, w * 3, 0x21808, buf, ctypes.byref(bmp)) != 0:
@@ -1061,6 +1178,11 @@ def _a_jpeg(w, h, pixeles, calidad):
             params.p[0].num = 1
             params.p[0].tipo = 4  # numero entero
             params.p[0].valor = ctypes.cast(ctypes.byref(q), ctypes.c_void_p)
+            if _en_memoria[0]:
+                try:
+                    return _guardar_en_memoria(bmp, params)
+                except Exception:
+                    _en_memoria[0] = False
             if gdiplus.GdipSaveImageToFile(bmp, _TEMP, ctypes.byref(_CLSID_JPEG), ctypes.byref(params)) != 0:
                 raise OSError("jpeg")
         finally:
@@ -1069,13 +1191,24 @@ def _a_jpeg(w, h, pixeles, calidad):
             return f.read()
 
 
+_ultimas_jpeg = {}
+
+
 def imagen_pantalla(ancho, calidad=70):
-    """Devuelve (bytes, tipo, comprimido_con_gzip)."""
+    """Devuelve (bytes, tipo, comprimido_con_gzip). Si la pantalla no ha cambiado,
+    devuelve la misma imagen de antes sin volver a comprimirla."""
     global _jpeg_ok
     w, h, pixeles = capturar(max(200, min(ancho, 2560)))
     if _jpeg_ok:
         try:
-            return _a_jpeg(w, h, pixeles, calidad), "image/jpeg", False
+            antes = _ultimas_jpeg.get((w, calidad))
+            if antes and antes[0] is pixeles:
+                return antes[1], "image/jpeg", False
+            jpg = _a_jpeg(w, h, pixeles, calidad)
+            if len(_ultimas_jpeg) > 4:
+                _ultimas_jpeg.clear()
+            _ultimas_jpeg[(w, calidad)] = (pixeles, jpg)
+            return jpg, "image/jpeg", False
         except Exception:
             _jpeg_ok = False
     cabecera = (b"BM" + struct.pack("<IHHI", 54 + len(pixeles), 0, 0, 54)
@@ -1448,7 +1581,7 @@ class Manejador(BaseHTTPRequestHandler):
                 cond.notify_all()
 
         threading.Thread(target=leer, daemon=True).start()
-        ultima, ultimo_cursor, enviada = None, None, 0.0
+        ultima, ultimo_cursor, enviada, aviso = None, None, 0.0, 0.0
         try:
             while True:
                 with cond:
@@ -1459,14 +1592,16 @@ class Manejador(BaseHTTPRequestHandler):
                     w, q = est["w"], est["q"]
                 cuerpo, tipo, gz = imagen_pantalla(w, q)
                 cursor = pos_cursor()
-                if cuerpo == ultima and time.time() - enviada < 3:
-                    if cursor != ultimo_cursor:        # solo se ha movido el puntero
+                if cuerpo is ultima or (cuerpo == ultima and time.time() - enviada < 30):
+                    ahora = time.time()
+                    if cursor != ultimo_cursor or ahora - aviso > 5:
+                        # solo se ha movido el puntero (o un aviso pequeno de "sigo aqui")
                         self._ws_mandar(json.dumps({"c": cursor}).encode(), 1)
-                        ultimo_cursor = cursor
+                        ultimo_cursor, aviso = cursor, ahora
                     # Mientras usas el mando se mira muy a menudo (mas fluido); si no tocas
-                    # nada, mas despacio para no gastar el ordenador
-                    reposo = time.time() - max(ULTIMA_ACTIVIDAD[0], enviada)
-                    time.sleep(0.03 if reposo < 3 else 0.08 if reposo < 20 else 0.2)
+                    # nada, cada vez mas despacio para no gastar el ordenador
+                    reposo = ahora - max(ULTIMA_ACTIVIDAD[0], enviada)
+                    time.sleep(0.03 if reposo < 3 else 0.08 if reposo < 20 else 0.2 if reposo < 120 else 0.4)
                     continue
                 cab = json.dumps({"t": tipo, "z": 1 if gz else 0, "c": cursor}).encode()
                 with cond:
