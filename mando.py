@@ -346,7 +346,7 @@ if EN_WINDOWS:
         user32.SetForegroundWindow(hwnd)
 
     user32.GetClassNameW.argtypes = (H, ctypes.c_wchar_p, ctypes.c_int)
-    _discord = {"silenciado": False, "pid": 0}
+    _discord = {"silenciado": False, "sordo": False, "pid": 0}
 
     def ventana_discord():
         """La ventana principal de Discord (aunque este minimizada o en la bandeja)."""
@@ -369,14 +369,36 @@ if EN_WINDOWS:
         return candidatas[0] if candidatas else None
 
     def silenciar_discord():
-        """Pulsa Ctrl+Shift+M dentro de Discord (su atajo de silenciar) y vuelve a lo que habia delante."""
+        """Ctrl+Shift+M en Discord: silenciar / activar el micro."""
+        r = _tecla_discord(["ctrl", "shift", "m"])
+        if r is None:
+            return {"ok": False, "error": "Discord no está abierto"}
+        if _discord["sordo"]:                               # con el sonido quitado, esto lo devuelve todo
+            _discord.update(sordo=False, silenciado=False)
+        else:
+            _discord["silenciado"] = not _discord["silenciado"]
+        return estado_discord()
+
+    def ensordecer_discord():
+        """Ctrl+Shift+D en Discord: no oyes a nadie y nadie te oye."""
+        r = _tecla_discord(["ctrl", "shift", "d"])
+        if r is None:
+            return {"ok": False, "error": "Discord no está abierto"}
+        _discord["sordo"] = not _discord["sordo"]
+        return estado_discord()
+
+    def estado_discord():
+        return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
+
+    def _tecla_discord(teclas):
+        """Pulsa un atajo dentro de Discord y vuelve a lo que habia delante."""
         h = ventana_discord()
         if not h:
-            return {"ok": False, "error": "Discord no está abierto"}
+            return None
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
         if pid.value != _discord["pid"]:                    # Discord se ha vuelto a abrir: empieza sin silenciar
-            _discord.update(pid=pid.value, silenciado=False)
+            _discord.update(pid=pid.value, silenciado=False, sordo=False)
         antes = user32.GetForegroundWindow()
         estaba_oculta = not user32.IsWindowVisible(h)
         estaba_min = bool(user32.IsIconic(h))
@@ -385,8 +407,7 @@ if EN_WINDOWS:
                 user32.ShowWindow(h, 5)
             activar_ventana(h)
             time.sleep(0.25)
-        pulsar_combinacion(["ctrl", "shift", "m"])
-        _discord["silenciado"] = not _discord["silenciado"]
+        pulsar_combinacion(teclas)
         if h != antes:
             time.sleep(0.15)
             if estaba_oculta:
@@ -395,10 +416,81 @@ if EN_WINDOWS:
                 user32.ShowWindow(h, 6)                      # volver a minimizar
             if antes and user32.IsWindow(antes):
                 activar_ventana(antes)
-        return {"ok": True, "silenciado": _discord["silenciado"]}
+        return True
 
     def discord_abierto():
         return ventana_discord() is not None
+
+    # ---- Volumen del PC (Core Audio de Windows por COM, sin instalar nada) ----
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx.argtypes = (ctypes.c_void_p, wintypes.DWORD)
+    ole32.CoCreateInstance.argtypes = (ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p)
+
+    class _GUID(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    def _guid_de(t):
+        t = t.replace("-", "")
+        return _GUID(int(t[:8], 16), int(t[8:12], 16), int(t[12:16], 16),
+                     (ctypes.c_ubyte * 8)(*bytes.fromhex(t[16:])))
+
+    _CLSID_ENUM = _guid_de("BCDE0395-E52F-467C-8E3D-C4579291692E")
+    _IID_ENUM = _guid_de("A95664D2-9614-4F35-A746-DE8DB63617E6")
+    _IID_VOL = _guid_de("5CDF2C82-841E-4546-9722-0CF74078229A")
+
+    def _metodo(obj, i, restype, *args):
+        vtabla = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *args)(vtabla[i])
+
+    def _soltar(obj):
+        if obj:
+            _metodo(obj, 2, wintypes.ULONG)(obj)
+
+    def _con_volumen(hacer):
+        """Abre el control de volumen de los altavoces de ahora y llama a hacer(vol)."""
+        ole32.CoInitializeEx(None, 0)
+        enum, disp, vol = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+        try:
+            if ole32.CoCreateInstance(ctypes.byref(_CLSID_ENUM), None, 23, ctypes.byref(_IID_ENUM), ctypes.byref(enum)):
+                return None
+            if _metodo(enum, 4, ctypes.HRESULT, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)(enum, 0, 1, ctypes.byref(disp)):
+                return None
+            _metodo(disp, 3, ctypes.HRESULT, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p)(
+                disp, ctypes.byref(_IID_VOL), 23, None, ctypes.byref(vol))
+            return hacer(vol)
+        except OSError:
+            return None
+        finally:
+            for o in (vol, disp, enum):
+                _soltar(o)
+
+    def _leer_vol(vol):
+        nivel, mudo = ctypes.c_float(), wintypes.BOOL()
+        _metodo(vol, 9, ctypes.HRESULT, ctypes.c_void_p)(vol, ctypes.byref(nivel))
+        _metodo(vol, 15, ctypes.HRESULT, ctypes.c_void_p)(vol, ctypes.byref(mudo))
+        return {"ok": True, "nivel": round(nivel.value * 100), "mudo": bool(mudo.value)}
+
+    def volumen():
+        return _con_volumen(_leer_vol) or {"ok": False, "error": "No se pudo leer el volumen"}
+
+    def poner_volumen(nivel):
+        def hacer(vol):
+            _metodo(vol, 7, ctypes.HRESULT, ctypes.c_float, ctypes.c_void_p)(vol, max(0, min(100, nivel)) / 100, None)
+            if nivel > 0:
+                _metodo(vol, 14, ctypes.HRESULT, wintypes.BOOL, ctypes.c_void_p)(vol, False, None)
+            return _leer_vol(vol)
+        return _con_volumen(hacer) or {"ok": False, "error": "No se pudo cambiar el volumen"}
+
+    def silenciar_pc():
+        def hacer(vol):
+            antes = _leer_vol(vol)["mudo"]
+            _metodo(vol, 14, ctypes.HRESULT, wintypes.BOOL, ctypes.c_void_p)(vol, not antes, None)
+            return _leer_vol(vol)
+        r = _con_volumen(hacer)
+        if r:
+            return r
+        pulsar_combinacion(["silencio"])                     # plan B: tecla multimedia de silencio
+        return {"ok": True, "nivel": None, "mudo": None}
 
     def ir_a(fx, fy):
         """Mueve el puntero a una posicion de la pantalla (0..1)."""
@@ -448,12 +540,40 @@ else:
     def activar_ventana(hwnd):
         print("  [prueba] activar", hwnd)
 
-    _discord = {"silenciado": False}
+    _discord = {"silenciado": False, "sordo": False}
+
+    def estado_discord():
+        return {"ok": True, "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"]}
 
     def silenciar_discord():
-        _discord["silenciado"] = not _discord["silenciado"]
-        print("  [prueba] Discord silenciado:", _discord["silenciado"])
-        return {"ok": True, "silenciado": _discord["silenciado"]}
+        if _discord["sordo"]:
+            _discord.update(sordo=False, silenciado=False)
+        else:
+            _discord["silenciado"] = not _discord["silenciado"]
+        print("  [prueba] Discord:", _discord)
+        return estado_discord()
+
+    def ensordecer_discord():
+        _discord["sordo"] = not _discord["sordo"]
+        print("  [prueba] Discord:", _discord)
+        return estado_discord()
+
+    _vol = {"nivel": 40, "mudo": False}
+
+    def volumen():
+        return dict(ok=True, **_vol)
+
+    def poner_volumen(nivel):
+        _vol["nivel"] = max(0, min(100, nivel))
+        if nivel > 0:
+            _vol["mudo"] = False
+        print("  [prueba] volumen", _vol)
+        return volumen()
+
+    def silenciar_pc():
+        _vol["mudo"] = not _vol["mudo"]
+        print("  [prueba] volumen", _vol)
+        return volumen()
 
     def discord_abierto():
         return True
@@ -556,10 +676,20 @@ def ejecutar(orden):
         _enviar(_raton(IZQ_ARRIBA))
         boton_mantenido = False
     elif a == "programas":
+        v = volumen()
         return {"ok": True, "programas": programas_recientes(2), "discord": discord_abierto(),
-                "silenciado": _discord.get("silenciado", False)}
+                "silenciado": _discord["silenciado"] or _discord["sordo"], "sordo": _discord["sordo"],
+                "volumen": v.get("nivel"), "mudo_pc": v.get("mudo")}
     elif a == "discord_micro":
         return silenciar_discord()
+    elif a == "discord_sordo":
+        return ensordecer_discord()
+    elif a == "volumen":
+        return volumen()
+    elif a == "volumen_poner":
+        return poner_volumen(int(orden.get("nivel", 0)))
+    elif a == "volumen_mudo":
+        return silenciar_pc()
     elif a == "activar":
         activar_ventana(int(orden.get("id", 0)))
         return {"ok": True, "programas": programas_recientes(2)}

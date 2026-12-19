@@ -60,11 +60,21 @@
     white-space: nowrap; overflow: hidden; }
   #recientes .letra { flex: none; width: 28px; height: 28px; border-radius: 8px; background: var(--sup2); color: var(--texto);
     display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px; }
-  #recientes.conMicro { grid-template-columns: 1fr auto 1fr; align-items: center; }
-  #recientes button.micro { width: 50px; height: 50px; min-height: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
-  #recientes button.micro svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8;
+  #recientes.conMicro { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+  #recientes .redondos { display: flex; gap: 6px; }
+  #recientes button.redondo { width: 50px; height: 50px; min-height: 0; padding: 0; border-radius: 50%; justify-content: center; gap: 0; }
+  #recientes button.redondo svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8;
     stroke-linecap: round; stroke-linejoin: round; }
-  #recientes button.micro.mudo { border-color: #ff4d6d; color: #ff4d6d; box-shadow: 0 0 10px rgba(255, 77, 109, .55); }
+  #recientes button.redondo.mudo { border-color: #ff4d6d; color: #ff4d6d; box-shadow: 0 0 10px rgba(255, 77, 109, .55); }
+  #volPop { position: fixed; left: 10px; right: 10px; z-index: 8; display: flex; align-items: center; gap: 10px; padding: 10px;
+    background: var(--sup); border: 1px solid var(--borde); border-radius: 16px; box-shadow: var(--brillo), 0 8px 30px rgba(0,0,0,.6); }
+  #volPop button.ico { width: 50px; min-height: 50px; flex: none; }
+  #volPop span { width: 52px; text-align: right; font-size: 16px; font-variant-numeric: tabular-nums; }
+  #volBarra { flex: 1; height: 36px; -webkit-appearance: none; appearance: none; background: transparent; }
+  #volBarra::-webkit-slider-runnable-track { height: 8px; border-radius: 4px;
+    background: linear-gradient(90deg, var(--acento) var(--v, 50%), var(--sup2) var(--v, 50%)); }
+  #volBarra::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -10px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 10px var(--acento); border: 0; }
   #recientes .nom { overflow: hidden; text-overflow: ellipsis; }
   #recientes .vacio { color: var(--suave); font-size: 13px; grid-column: 1 / -1; text-align: center; padding: 6px; }
   #rueda { width: 52px; border-left: 1px solid var(--bordeSuave); touch-action: none;
@@ -389,7 +399,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 11;
+const VERSION_PAGINA = 14;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -750,32 +760,104 @@ document.querySelectorAll("[data-boton]").forEach((b) => {
 });
 
 // ---- Últimos programas usados en el PC: un toque para cambiar a ellos ----
-// Botón redondo del micro de Discord (entre los dos programas): un toque = silenciar / activar
+// Botones redondos entre los dos programas:
+//  - Micro de Discord (solo si Discord está abierto): toque = silenciar / activar; mantener = ensordecer (ni oyes ni te oyen)
+//  - Volumen del PC: toque = barrita para ajustar; mantener = quitar / devolver el sonido
 const MICRO = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
 const MICRO_NO = MICRO + '<path d="M4 4l16 16"/>';
-let discordAbierto = false, discordMudo = false;
-function botonMicro() {
+const CASCOS_NO = '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/><path d="M3 3l18 18"/>';
+const ALTAVOZ = '<path d="M4 9h4l5-4v14l-5-4H4z"/>';
+const VOL_SI = ALTAVOZ + '<path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a7.5 7.5 0 0 1 0 11"/>';
+const VOL_NO = ALTAVOZ + '<path d="M17 9.5l5 5M22 9.5l-5 5"/>';
+let discordAbierto = false, discordMudo = false, discordSordo = false, pcMudo = false, pcVolumen = null;
+const svgDe = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + d + "</svg>";
+// Un toque hace una cosa y mantener 0,6 s otra
+function tocarOMantener(b, corto, largo) {
+  let t = null, fue = false;
+  b.addEventListener("pointerdown", () => { fue = false; clearTimeout(t); t = setTimeout(() => { fue = true; vibrarMs(35); largo(); }, 600); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(t)));
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+  b.onclick = () => { if (fue) { fue = false; return; } vibrar(); corto(); };
+}
+function botonRedondo(clase, rojo, dibujo, etiqueta) {
   const b = document.createElement("button");
-  b.className = "b micro" + (discordMudo ? " mudo" : "");
-  b.setAttribute("aria-label", discordMudo ? "Discord: activar micro" : "Discord: silenciar micro");
-  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (discordMudo ? MICRO_NO : MICRO) + "</svg>";
-  b.onclick = async () => {
-    vibrar();
-    const r = await orden({ a: "discord_micro" });
-    if (!r) return;
-    if (!r.ok) { toast(r.error || "No se pudo"); return; }
-    discordMudo = !!r.silenciado;
-    toast(discordMudo ? "Micro de Discord silenciado" : "Micro de Discord activado");
-    b.replaceWith(botonMicro());
-  };
+  b.className = "b redondo " + clase + (rojo ? " mudo" : "");
+  b.setAttribute("aria-label", etiqueta);
+  b.innerHTML = svgDe(dibujo);
   return b;
 }
+function botonMicro() {
+  const b = botonRedondo("micro", discordMudo || discordSordo, discordSordo ? CASCOS_NO : discordMudo ? MICRO_NO : MICRO,
+    discordSordo ? "Discord: volver a oír" : discordMudo ? "Discord: activar micro" : "Discord: silenciar micro");
+  const tras = (r) => {
+    if (!r) return;
+    if (!r.ok) { toast(r.error || "No se pudo"); return; }
+    discordMudo = !!r.silenciado; discordSordo = !!r.sordo;
+    b.replaceWith(botonMicro());
+  };
+  tocarOMantener(b, async () => {
+    const r = await orden({ a: "discord_micro" }); tras(r);
+    if (r && r.ok) toast(discordMudo ? "Micro de Discord silenciado" : "Micro de Discord activado");
+  }, async () => {
+    const r = await orden({ a: "discord_sordo" }); tras(r);
+    if (r && r.ok) toast(discordSordo ? "Discord ensordecido: ni oyes ni te oyen" : "Discord: vuelves a oír y a hablar");
+  });
+  return b;
+}
+function botonVolumen() {
+  const b = botonRedondo("vol", pcMudo, pcMudo ? VOL_NO : VOL_SI, pcMudo ? "Devolver el sonido del PC" : "Volumen del PC");
+  b.id = "botonVol";
+  tocarOMantener(b, () => abrirVolumen(b), async () => {
+    const r = await orden({ a: "volumen_mudo" });
+    if (!r || !r.ok) return;
+    if (r.mudo !== null && r.mudo !== undefined) pcMudo = !!r.mudo; else pcMudo = !pcMudo;
+    toast(pcMudo ? "Sonido del PC quitado" : "Sonido del PC devuelto");
+    cerrarVolumen(); b.replaceWith(botonVolumen());
+  });
+  return b;
+}
+// Barrita de volumen (sale encima del botón)
+let volEnvio = null, volPendiente = null;
+function mandarVolumen(n) {
+  volPendiente = n;
+  if (volEnvio) return;
+  volEnvio = setTimeout(async () => {
+    volEnvio = null;
+    const v = volPendiente; volPendiente = null;
+    const r = await orden({ a: "volumen_poner", nivel: v });
+    if (r && r.ok && pcMudo && v > 0) { pcMudo = false; const vb = $("botonVol"); if (vb) vb.replaceWith(botonVolumen()); }
+  }, 90);
+}
+function cerrarVolumen() { const p = $("volPop"); if (p) p.remove(); }
+async function abrirVolumen(b) {
+  if ($("volPop")) { cerrarVolumen(); return; }
+  const p = document.createElement("div"); p.id = "volPop";
+  p.innerHTML = '<button class="b ico" id="volMenos" aria-label="Bajar volumen">' + svgDe('<path d="M6 12h12"/>') + '</button>' +
+    '<input type="range" id="volBarra" min="0" max="100" step="1" aria-label="Volumen">' +
+    '<button class="b ico" id="volMas" aria-label="Subir volumen">' + svgDe('<path d="M6 12h12M12 6v12"/>') + '</button>' +
+    '<span id="volNum"></span>';
+  document.body.appendChild(p);
+  const r = b.getBoundingClientRect();
+  p.style.bottom = (window.innerHeight - r.top + 8) + "px";
+  const barra = $("volBarra");
+  const pintar = (n) => { barra.value = n; $("volNum").textContent = n + " %"; barra.style.setProperty("--v", n + "%"); };
+  pintar(pcVolumen ?? 50);
+  const leer = await orden({ a: "volumen" });
+  if (leer && leer.ok && leer.nivel !== null && leer.nivel !== undefined) { pcVolumen = leer.nivel; pintar(leer.nivel); }
+  barra.addEventListener("input", () => { const n = +barra.value; pcVolumen = n; pintar(n); mandarVolumen(n); });
+  const paso = (d) => { vibrar(); const n = Math.max(0, Math.min(100, (+barra.value) + d)); pcVolumen = n; pintar(n); mandarVolumen(n); };
+  $("volMenos").onclick = () => paso(-5);
+  $("volMas").onclick = () => paso(5);
+}
+document.addEventListener("pointerdown", (e) => {
+  const p = $("volPop");
+  if (p && !p.contains(e.target) && !e.target.closest("#botonVol")) cerrarVolumen();
+}, true);
 function pintarProgramas(lista) {
   const cont = $("recientes");
   cont.innerHTML = "";
-  cont.classList.toggle("conMicro", discordAbierto);
-  if (!lista || !lista.length) { cont.innerHTML = '<div class="vacio">Aquí saldrán los últimos programas que uses</div>'; return; }
-  lista.forEach((pr) => {
+  cont.classList.add("conMicro");
+  (lista || []).forEach((pr) => {
     const b = document.createElement("button");
     b.className = "b";
     const l = document.createElement("span"); l.className = "letra"; l.textContent = (pr.nombre || "?").trim().charAt(0).toUpperCase();
@@ -789,18 +871,21 @@ function pintarProgramas(lista) {
     };
     cont.appendChild(b);
   });
-  if (discordAbierto) {
-    while (cont.querySelectorAll("button:not(.micro)").length < 2) cont.appendChild(document.createElement("span"));
-    cont.children[0].after(botonMicro());
-  }
+  while (cont.children.length < 2) cont.appendChild(document.createElement("span"));
+  const centro = document.createElement("div"); centro.className = "redondos";
+  if (discordAbierto) centro.appendChild(botonMicro());
+  centro.appendChild(botonVolumen());
+  cont.children[0].after(centro);
 }
 let ultimaLista = "";
 async function cargarProgramas() {
   if (!clave || document.hidden) return;
   const r = await orden({ a: "programas" });
   if (r && r.programas) {
-    discordAbierto = !!r.discord; discordMudo = !!r.silenciado;
-    const txt = JSON.stringify([r.programas, discordAbierto, discordMudo]);
+    discordAbierto = !!r.discord; discordMudo = !!r.silenciado; discordSordo = !!r.sordo;
+    if (r.mudo_pc !== null && r.mudo_pc !== undefined) pcMudo = !!r.mudo_pc;
+    if (r.volumen !== null && r.volumen !== undefined && !$("volPop")) pcVolumen = r.volumen;
+    const txt = JSON.stringify([r.programas, discordAbierto, discordMudo, discordSordo, pcMudo]);
     if (txt !== ultimaLista) { ultimaLista = txt; pintarProgramas(r.programas); }
   }
 }
