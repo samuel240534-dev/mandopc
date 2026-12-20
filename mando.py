@@ -1053,7 +1053,7 @@ if EN_WINDOWS:
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=0x08000000)
             k = float(r.stdout.strip())
             c = round(k / 10 - 273.15)
-            _temp.update(valor=c if 5 < c < 120 else None, falla=0)
+            _temp.update(valor=c if 20 < c < 120 else None   # menos de 20: el valor falso que dan muchas placas, falla=0)
         except Exception:
             _temp.update(valor=None, falla=_temp["falla"] + 1)
         _temp["cuando"] = time.time()
