@@ -300,6 +300,10 @@ button.brilla, button.b:active { background-image: none !important; }
     background: var(--acento); color: var(--sobreNeon, #fff); box-shadow: var(--brillo); }
   #avisoAppNo { width: 44px; height: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
   #avisoAppNo svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+  i.onda { position: absolute; border-radius: 50%; pointer-events: none; transform: scale(0); opacity: .75;
+    background: radial-gradient(circle, var(--acento) 0%, color-mix(in srgb, var(--acento) 40%, transparent) 35%, transparent 70%);
+    animation: onda .6s ease-out forwards; }
+  @keyframes onda { to { transform: scale(1); opacity: 0; } }
 </style>
 </head>
 <body>
@@ -510,7 +514,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 19;
+const VERSION_PAGINA = 20;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -604,8 +608,22 @@ function iluminar(el) {
 }
 document.addEventListener("pointerdown", (e) => {
   const b = e.target.closest && e.target.closest("button");
-  if (b && !b.closest(".colores") && !b.disabled) iluminar(b);
+  if (b && !b.closest(".colores") && !b.disabled) { iluminar(b); onda(b, e); }
 }, true);
+// Onda de luz neón que sale desde donde tocas el botón
+function onda(b, e) {
+  if (b.closest("#botones")) return;               // Izq./Dcho. ya tienen su brillo de clic
+  const r = b.getBoundingClientRect();
+  const d = Math.hypot(r.width, r.height) * 2;
+  const o = document.createElement("i"); o.className = "onda";
+  o.style.width = o.style.height = d + "px";
+  o.style.left = (e.clientX - r.left - d / 2) + "px";
+  o.style.top = (e.clientY - r.top - d / 2) + "px";
+  if (getComputedStyle(b).position === "static") b.style.position = "relative";
+  b.style.overflow = "hidden";
+  b.appendChild(o);
+  setTimeout(() => o.remove(), 650);
+}
 
 function ponerConectado() {
   estado.textContent = "● Conectado" + (pcActual ? " a " + pcActual.nombre : "") + (via === "bt" ? " · Bluetooth" : " · Wi-Fi");
