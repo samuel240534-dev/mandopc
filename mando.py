@@ -1250,6 +1250,92 @@ def abrir_destino(destino):
         raise ValueError("No encuentro eso en el PC")
     return {"ok": abrir_como_usuario(destino)}
 
+# ---------------------------------------------------------------------
+#  La app de Android se actualiza sola: el PC baja de GitHub la ultima
+#  MandoPC.apk (carpeta app/ del repositorio) y se la da al movil a trozos.
+#  app/version.txt = "<versionCode> <sha256 de la apk>"
+#  Android solo la instala si va firmada con la misma clave que la que ya tiene.
+# ---------------------------------------------------------------------
+CARPETA_APP = os.path.join(CARPETA, "app")
+_app = {"v": 0, "ruta": None}
+
+
+def _cargar_app_local():
+    try:
+        with open(os.path.join(CARPETA_APP, "version.txt"), encoding="utf-8") as f:
+            v, suma = f.read().split()[:2]
+        ruta = os.path.join(CARPETA_APP, "MandoPC.apk")
+        with open(ruta, "rb") as f:
+            if hashlib.sha256(f.read()).hexdigest() == suma.lower():
+                _app.update(v=int(v), ruta=ruta)
+    except (OSError, ValueError):
+        pass
+
+
+def _bajar_web(url):
+    import urllib.request
+    pet = urllib.request.Request(url, headers={"User-Agent": "MandoPC", "Cache-Control": "no-cache"})
+    with urllib.request.urlopen(pet, timeout=60) as r:
+        return r.read()
+
+
+def _buscar_app():
+    try:
+        with open(os.path.join(CARPETA, "actualizar.txt"), encoding="utf-8") as f:
+            base = f.read().strip().rstrip("/")
+    except OSError:
+        return
+    m = re.match(r"https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)$", base)
+    if not m:
+        return
+    try:    # la ultima version exacta (GitHub guarda copias viejas unos minutos)
+        sha = json.loads(_bajar_web("https://api.github.com/repos/%s/%s/commits/%s" % m.groups()).decode())["sha"]
+        if re.fullmatch(r"[0-9a-f]{40}", sha):
+            base = "https://raw.githubusercontent.com/%s/%s/%s" % (m.group(1), m.group(2), sha)
+    except Exception:
+        pass
+    try:
+        v, suma = _bajar_web(base + "/app/version.txt").decode().split()[:2]
+        v = int(v)
+    except Exception:
+        return                      # todavia no hay app en el repositorio
+    if v <= _app["v"]:
+        return
+    datos = _bajar_web(base + "/app/MandoPC.apk")
+    if hashlib.sha256(datos).hexdigest() != suma.lower():
+        return
+    os.makedirs(CARPETA_APP, exist_ok=True)
+    ruta = os.path.join(CARPETA_APP, "MandoPC.apk")
+    with open(ruta + ".nuevo", "wb") as f:
+        f.write(datos)
+    os.replace(ruta + ".nuevo", ruta)
+    with open(os.path.join(CARPETA_APP, "version.txt"), "w", encoding="utf-8") as f:
+        f.write("%d %s\n" % (v, suma.lower()))
+    _app.update(v=v, ruta=ruta)
+
+
+def vigilar_app():
+    _cargar_app_local()
+    time.sleep(45)
+    while True:
+        try:
+            _buscar_app()
+        except Exception:
+            pass
+        time.sleep(30 * 60)
+
+
+def trozo_app(pos, n):
+    if not _app["ruta"]:
+        raise ValueError("El PC no tiene la app nueva")
+    n = max(1, min(int(n), TROZO_MAX))
+    with open(_app["ruta"], "rb") as f:
+        f.seek(max(0, int(pos)))
+        datos = f.read(n)
+        tam = os.fstat(f.fileno()).st_size
+    return {"ok": True, "datos": base64.b64encode(datos).decode(), "n": len(datos), "tam": tam,
+            "fin": int(pos) + len(datos) >= tam}
+
 
 boton_mantenido = False
 ULTIMA_ACTIVIDAD = [0.0]   # cuando llego la ultima orden del movil (para la imagen en directo)
@@ -1332,7 +1418,7 @@ def ejecutar(orden):
         energia(a)
     elif a == "info":
         return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
-                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1}
+                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1, "app": _app["v"]}
     elif a == "recibida":
         # El movil ya tiene la clave (la recibio al buscar): dejar de darla a otros
         _marcar_clave_entregada()
@@ -1361,6 +1447,11 @@ def ejecutar(orden):
         return abrir_destino(orden.get("destino"))
     elif a == "estado_pc":
         return estado_pc()
+    elif a == "app_info":
+        return {"ok": bool(_app["ruta"]), "v": _app["v"],
+                "tam": os.path.getsize(_app["ruta"]) if _app["ruta"] else 0}
+    elif a == "app_trozo":
+        return trozo_app(orden.get("pos", 0), orden.get("n", 256 * 1024))
     elif a != "ping":
         raise ValueError("Orden desconocida")
     return {"ok": True, "mantenido": boton_mantenido, "c": pos_cursor()}
@@ -2147,6 +2238,7 @@ def main():
     print("   Busqueda desde el movil:", arrancar_busqueda())
     print()
     threading.Thread(target=vigilar_red, daemon=True).start()
+    threading.Thread(target=vigilar_app, daemon=True).start()
     servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
     try:
         servidor.serve_forever()

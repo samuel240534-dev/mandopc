@@ -292,6 +292,14 @@ button.brilla, button.b:active { background-image: none !important; }
   #progreso i { display: block; height: 6px; border-radius: 3px; background: var(--sup2); overflow: hidden; }
   #progreso u { display: block; height: 100%; width: 0; background: var(--acento); box-shadow: 0 0 8px var(--acento); transition: width .2s; }
   .escribirBotones button.ico.activo { color: #ff4d6d; box-shadow: 0 0 12px rgba(255, 77, 109, .6) !important; }
+  #avisoApp { position: fixed; left: 10px; right: 10px; bottom: 12px; z-index: 9; display: flex; align-items: center; gap: 8px;
+    padding: 8px 8px 8px 14px; border-radius: 14px; border: 1px solid var(--borde);
+    background: linear-gradient(160deg, #2e333c, #14161a); box-shadow: var(--brillo), 0 8px 24px rgba(0,0,0,.6); font-size: 14px; }
+  #avisoApp span { flex: 1; }
+  #avisoAppSi { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; font-size: 15px; font-weight: 600;
+    background: var(--acento); color: var(--sobreNeon, #fff); box-shadow: var(--brillo); }
+  #avisoAppNo { width: 44px; height: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
+  #avisoAppNo svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 </style>
 </head>
 <body>
@@ -385,6 +393,8 @@ button.brilla, button.b:active { background-image: none !important; }
     <div class="listaFilas" id="listaProgramas"></div>
   </div>
 </div>
+
+<div id="avisoApp" hidden><span>Hay una versión nueva de la app</span><button id="avisoAppSi">Actualizar</button><button id="avisoAppNo" aria-label="Ahora no"></button></div>
 
 <div id="progreso" hidden><span id="progresoTxt"></span><i><u id="progresoBarra"></u></i></div>
 
@@ -500,7 +510,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 18;
+const VERSION_PAGINA = 19;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -812,6 +822,7 @@ async function actualizarPagina(v) {
 async function cargarDatos() {
   const r = await orden({ a: "info" });
   if (r && r.v) actualizarPagina(r.v);
+  if (r && r.app) avisarApp(r.app);
   if (r && pcActual) {                     // recordar los datos de este ordenador
     if (r.mac && /^[0-9a-f]{2}([-:][0-9a-f]{2}){5}$/i.test(r.mac)) pcActual.mac = r.mac;   // no guardar "desconocida"
     if (r.canal) pcActual.btCanal = r.canal;
@@ -1656,6 +1667,42 @@ $("guardarBoton").onclick = () => { vibrar(); crearBoton($("botonNombre").value,
 $("cerrarBoton").innerHTML = svg("equis");
 $("cerrarBoton").onclick = () => { vibrar(); $("hojaBoton").hidden = true; };
 pintarMisB();
+
+// ---- La app de Android se actualiza sola: el PC tiene la última; con un toque se instala encima ----
+let appAvisada = false;
+function avisarApp(v) {
+  if (appAvisada || !appPuede("versionApp") || !appPuede("instalarInicio") || !(v > APPN.versionApp())) return;
+  appAvisada = true;
+  $("avisoApp").hidden = false;
+}
+$("avisoAppNo").innerHTML = svg("equis");
+$("avisoAppNo").onclick = () => { vibrar(); $("avisoApp").hidden = true; };
+$("avisoAppSi").onclick = async () => {
+  vibrar();
+  if (pasando) return toast("Espera a que termine el archivo de ahora");
+  const ini = await orden({ a: "app_info" });
+  if (!ini || !ini.ok || !ini.tam) return toast("No pude traer la app nueva del PC");
+  const e = APPN.instalarInicio(ini.tam);
+  if (e === "permiso") return toast("Activa «Permitir de esta fuente» para Mando PC, vuelve y toca Actualizar otra vez");
+  if (e) return toast("No se pudo preparar la actualización");
+  pasando = true;
+  let pos = 0, bien = false;
+  try {
+    while (true) {
+      const r = await orden({ a: "app_trozo", pos, n: via === "bt" ? 128 * 1024 : 384 * 1024 });
+      if (!r || !r.ok || !APPN.instalarTrozo(r.datos)) throw 0;
+      pos += r.n;
+      progreso.poner("Bajando la app nueva · " + Math.round(100 * pos / r.tam) + " %", pos / r.tam);
+      if (r.fin || !r.n) break;
+    }
+    bien = APPN.instalarFin();
+  } catch (err) {
+    APPN.instalarCancelar();
+  } finally { pasando = false; progreso.quitar(); }
+  if (!bien) return toast("No se pudo actualizar la app. Prueba otra vez");
+  $("avisoApp").hidden = true;
+  toast("Toca «Actualizar» en la ventana que sale");
+};
 
 // ---- Estado del PC: procesador, memoria, temperatura y batería (o disco) ----
 function cajaEstado(nombre, valor, detalle, pct) {
