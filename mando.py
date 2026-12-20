@@ -835,6 +835,422 @@ def escribir_texto(texto):
         _enviar(*entradas)
 
 
+# ---------------------------------------------------------------------
+#  Movil <-> PC: portapapeles, archivos, abrir programas y webs, estado del PC
+# ---------------------------------------------------------------------
+TROZO_MAX = 400 * 1024            # lo mas que se lee de un archivo en cada peticion
+_subidas = {}                      # id -> {"f", "ruta", "final", "n", "t"}
+_ofrecidos = {}                    # rutas que el movil puede descargar (las que se le han ensenado)
+_extras_cerrojo = threading.Lock()
+
+
+def _nombre_seguro(nombre):
+    nombre = os.path.basename(str(nombre or "").replace("\\", "/"))
+    nombre = "".join(c for c in nombre if c not in '<>:"/\\|?*' and ord(c) >= 32).strip(" .")
+    return nombre[:150] or "archivo"
+
+
+def _sin_repetir(carpeta, nombre):
+    base, ext = os.path.splitext(nombre)
+    ruta, n = os.path.join(carpeta, nombre), 2
+    while os.path.exists(ruta):
+        ruta = os.path.join(carpeta, "%s (%d)%s" % (base, n, ext))
+        n += 1
+    return ruta
+
+
+if EN_WINDOWS:
+    _wts = ctypes.WinDLL("wtsapi32")
+    _userenv = ctypes.WinDLL("userenv")
+    _shell32 = ctypes.WinDLL("shell32")
+    _adv32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    _kx = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kx.WTSGetActiveConsoleSessionId.restype = wintypes.DWORD
+    _kx.GlobalAlloc.restype = ctypes.c_void_p
+    _kx.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+    _kx.GlobalLock.restype = ctypes.c_void_p
+    _kx.GlobalLock.argtypes = (ctypes.c_void_p,)
+    _kx.GlobalUnlock.argtypes = (ctypes.c_void_p,)
+    _kx.GlobalFree.argtypes = (ctypes.c_void_p,)
+    _kx.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _wts.WTSQueryUserToken.argtypes = (wintypes.ULONG, ctypes.POINTER(wintypes.HANDLE))
+    _shell32.SHGetKnownFolderPath.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_wchar_p))
+    _shell32.DragQueryFileW.argtypes = (ctypes.c_void_p, wintypes.UINT, ctypes.c_wchar_p, wintypes.UINT)
+    _shell32.DragQueryFileW.restype = wintypes.UINT
+    ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+    user32.OpenClipboard.argtypes = (wintypes.HWND,)
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    user32.GetClipboardData.argtypes = (wintypes.UINT,)
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.argtypes = (wintypes.UINT, ctypes.c_void_p)
+    user32.IsClipboardFormatAvailable.argtypes = (wintypes.UINT,)
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.CreateWindowExW.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HMENU,
+                                       wintypes.HINSTANCE, ctypes.c_void_p)
+    user32.DestroyWindow.argtypes = (wintypes.HWND,)
+
+    class _STARTUPINFO(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                    ("lpTitle", wintypes.LPWSTR), ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                    ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD), ("dwXCountChars", wintypes.DWORD),
+                    ("dwYCountChars", wintypes.DWORD), ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD), ("lpReserved2", ctypes.c_void_p),
+                    ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE)]
+
+    class _PROCINFO(ctypes.Structure):
+        _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                    ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+    _adv32.CreateProcessAsUserW.argtypes = (wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p,
+                                            ctypes.c_void_p, wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p,
+                                            wintypes.LPCWSTR, ctypes.POINTER(_STARTUPINFO), ctypes.POINTER(_PROCINFO))
+    _userenv.CreateEnvironmentBlock.argtypes = (ctypes.POINTER(ctypes.c_void_p), wintypes.HANDLE, wintypes.BOOL)
+    _userenv.DestroyEnvironmentBlock.argtypes = (ctypes.c_void_p,)
+
+    def _token_usuario():
+        """Token de quien usa el PC. El mando va como SYSTEM: asi lo que se abre y se guarda es del usuario.
+        None si el mando ya va como el usuario (pruebas) o no hay nadie con la sesion iniciada."""
+        tok = wintypes.HANDLE()
+        if _wts.WTSQueryUserToken(_kx.WTSGetActiveConsoleSessionId(), ctypes.byref(tok)):
+            return tok
+        return None
+
+    _CARPETAS = {"descargas": "374DE290-123F-4565-9164-39C4925E467B",
+                 "escritorio": "B4BFCC3A-DB2C-424C-B029-7FE99A87C641",
+                 "imagenes": "33E28130-4E1E-4676-835A-98395C3BC3BB",
+                 "programas": "A77F5D77-2E2B-44C3-A6A2-ABA601054A51",
+                 "programas_todos": "0139D44E-6AFE-49F2-8690-3DAFCAE6FFB8",
+                 "perfil": "5E6C858F-0E22-4760-9AFE-EA3317B67173"}
+    _CARPETAS = {k: _guid_de(v) for k, v in _CARPETAS.items()}   # ahora: mas abajo _GUID cambia de forma
+
+    def carpeta_usuario(cual):
+        tok = _token_usuario()
+        try:
+            p = ctypes.c_wchar_p()
+            g = _CARPETAS[cual]
+            if _shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, tok, ctypes.byref(p)) != 0:
+                return None
+            ruta = p.value
+            ole32.CoTaskMemFree(p)
+            return ruta
+        finally:
+            if tok:
+                _kx.CloseHandle(tok)
+
+    def abrir_como_usuario(destino):
+        """Abre una web, un programa o un archivo como si lo abriera el usuario (no como SYSTEM)."""
+        linea = 'explorer.exe "%s"' % destino
+        tok = _token_usuario()
+        if not tok:                                  # el mando ya va como el usuario
+            subprocess.Popen(["explorer.exe", destino], close_fds=True)
+            return True
+        env = ctypes.c_void_p()
+        try:
+            _userenv.CreateEnvironmentBlock(ctypes.byref(env), tok, False)
+            si = _STARTUPINFO()
+            si.cb = ctypes.sizeof(si)
+            si.lpDesktop = "winsta0\\default"
+            pi = _PROCINFO()
+            ok = _adv32.CreateProcessAsUserW(tok, os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "explorer.exe"),
+                                             ctypes.create_unicode_buffer(linea), None, None, False,
+                                             0x400, env, carpeta_usuario("perfil"), ctypes.byref(si), ctypes.byref(pi))
+            if ok:
+                _kx.CloseHandle(pi.hThread)
+                _kx.CloseHandle(pi.hProcess)
+            return bool(ok)
+        finally:
+            if env:
+                _userenv.DestroyEnvironmentBlock(env)
+            _kx.CloseHandle(tok)
+
+    def _abrir_portapapeles():
+        ventana = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, wintypes.HWND(-3), None, None, None)
+        for _ in range(20):
+            if user32.OpenClipboard(ventana):
+                return ventana
+            time.sleep(0.03)
+        if ventana:
+            user32.DestroyWindow(ventana)
+        return None
+
+    def _cerrar_portapapeles(ventana):
+        user32.CloseClipboard()
+        if ventana:
+            user32.DestroyWindow(ventana)
+
+    def leer_portapapeles():
+        """Texto copiado en el PC y, si se copiaron archivos en el Explorador, sus rutas."""
+        ventana = _abrir_portapapeles()
+        if ventana is None:
+            return {"ok": False, "error": "portapapeles ocupado"}
+        texto, archivos = "", []
+        try:
+            if user32.IsClipboardFormatAvailable(15):          # CF_HDROP: archivos copiados
+                h = user32.GetClipboardData(15)
+                if h:
+                    for i in range(_shell32.DragQueryFileW(h, 0xFFFFFFFF, None, 0)):
+                        n = _shell32.DragQueryFileW(h, i, None, 0)
+                        buf = ctypes.create_unicode_buffer(n + 1)
+                        _shell32.DragQueryFileW(h, i, buf, n + 1)
+                        archivos.append(buf.value)
+            if user32.IsClipboardFormatAvailable(13):          # CF_UNICODETEXT
+                h = user32.GetClipboardData(13)
+                p = _kx.GlobalLock(h) if h else None
+                if p:
+                    texto = ctypes.wstring_at(p)
+                    _kx.GlobalUnlock(h)
+        finally:
+            _cerrar_portapapeles(ventana)
+        return {"ok": True, "texto": texto[:200000], "archivos": archivos}
+
+    def poner_portapapeles(texto):
+        datos = (texto + "\0").encode("utf-16-le")
+        ventana = _abrir_portapapeles()
+        if ventana is None:
+            return False
+        try:
+            user32.EmptyClipboard()
+            h = _kx.GlobalAlloc(0x0002, len(datos))             # GMEM_MOVEABLE
+            p = _kx.GlobalLock(h)
+            ctypes.memmove(p, datos, len(datos))
+            _kx.GlobalUnlock(h)
+            if not user32.SetClipboardData(13, h):
+                _kx.GlobalFree(h)
+                return False
+            return True
+        finally:
+            _cerrar_portapapeles(ventana)
+
+    # ---- Estado del PC ----
+    class _MEMSTATUS(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    class _POWER(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
+                    ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", wintypes.DWORD), ("BatteryFullLifeTime", wintypes.DWORD)]
+
+    _kx.GetTickCount64.restype = ctypes.c_ulonglong
+    _cpu_antes = [None]
+    _temp = {"valor": None, "cuando": 0.0, "falla": 0}
+
+    def _tiempos_cpu():
+        inactivo, kernel, usuario = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        _kx.GetSystemTimes(ctypes.byref(inactivo), ctypes.byref(kernel), ctypes.byref(usuario))
+        v = lambda f: (f.dwHighDateTime << 32) | f.dwLowDateTime
+        return v(inactivo), v(kernel) + v(usuario)
+
+    def _leer_temperatura():
+        """Temperatura de la placa si Windows la da (no todos los PCs la ofrecen). Se mira como mucho cada 30 s."""
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                "(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop"
+                                " | Measure-Object CurrentTemperature -Maximum).Maximum"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15, creationflags=0x08000000)
+            k = float(r.stdout.strip())
+            c = round(k / 10 - 273.15)
+            _temp.update(valor=c if 5 < c < 120 else None, falla=0)
+        except Exception:
+            _temp.update(valor=None, falla=_temp["falla"] + 1)
+        _temp["cuando"] = time.time()
+        _temp["ocupado"] = False
+
+    def estado_pc():
+        inactivo, total = _tiempos_cpu()
+        antes = _cpu_antes[0]
+        if antes is None or total - antes[1] <= 0:
+            time.sleep(0.25)
+            antes = (inactivo, total)
+            inactivo, total = _tiempos_cpu()
+        cpu = 100.0 * (1 - (inactivo - antes[0]) / max(1, total - antes[1]))
+        _cpu_antes[0] = (inactivo, total)
+        m = _MEMSTATUS()
+        m.dwLength = ctypes.sizeof(m)
+        _kx.GlobalMemoryStatusEx(ctypes.byref(m))
+        p = _POWER()
+        _kx.GetSystemPowerStatus(ctypes.byref(p))
+        bateria = None if p.BatteryFlag & 128 or p.BatteryLifePercent == 255 else \
+            {"nivel": p.BatteryLifePercent, "cargando": p.ACLineStatus == 1}
+        # La temperatura se pide aparte (tarda): se devuelve la ultima que se supo
+        espera = 30 if _temp["falla"] < 2 else 600
+        if time.time() - _temp["cuando"] > espera and not _temp.get("ocupado"):
+            _temp["ocupado"] = True
+            threading.Thread(target=_leer_temperatura, daemon=True).start()
+        try:
+            import shutil
+            d = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
+            disco = {"libre": round(d.free / 2**30), "total": round(d.total / 2**30)}
+        except OSError:
+            disco = None
+        return {"ok": True, "cpu": round(max(0.0, min(100.0, cpu))), "ram": m.dwMemoryLoad,
+                "ram_usada": round((m.ullTotalPhys - m.ullAvailPhys) / 2**30, 1), "ram_total": round(m.ullTotalPhys / 2**30, 1),
+                "bateria": bateria, "temp": _temp["valor"], "disco": disco,
+                "encendido": int(_kx.GetTickCount64() // 1000)}
+else:
+    _pp = {"texto": "texto de prueba", "archivos": []}
+
+    def carpeta_usuario(cual):
+        return os.path.join(os.path.expanduser("~"), {"descargas": "Downloads", "escritorio": "Desktop",
+                                                         "imagenes": "Pictures"}.get(cual, ""))
+
+    def abrir_como_usuario(destino):
+        print("  [prueba] abrir", destino)
+        return True
+
+    def leer_portapapeles():
+        return dict(ok=True, **_pp)
+
+    def poner_portapapeles(texto):
+        _pp["texto"] = texto
+        return True
+
+    def estado_pc():
+        return {"ok": True, "cpu": 7, "ram": 41, "ram_usada": 6.5, "ram_total": 16.0, "bateria": None,
+                "temp": None, "disco": {"libre": 300, "total": 931}, "encendido": 3600}
+
+
+def carpeta_recibidos():
+    descargas = carpeta_usuario("descargas") or os.path.join(CARPETA, "recibidos")
+    ruta = os.path.join(descargas, "Mando PC")
+    os.makedirs(ruta, exist_ok=True)
+    return ruta
+
+
+def _info_archivo(ruta, donde=""):
+    try:
+        st = os.stat(ruta)
+    except OSError:
+        return None
+    if not os.path.isfile(ruta):
+        return None
+    _ofrecidos[os.path.normcase(os.path.abspath(ruta))] = time.time()
+    return {"ruta": ruta, "nombre": os.path.basename(ruta), "tam": st.st_size, "fecha": int(st.st_mtime), "donde": donde}
+
+
+def archivos_del_pc():
+    """Lo que se puede mandar al movil: los archivos copiados en el PC y los ultimos de Descargas, Escritorio e Imagenes."""
+    copiados = [i for i in (_info_archivo(r, "Copiado") for r in leer_portapapeles().get("archivos", [])) if i]
+    vistos, lista = set(), []
+    lugares = [("Descargas", carpeta_usuario("descargas")), ("Mando PC", os.path.join(carpeta_usuario("descargas") or "", "Mando PC")),
+               ("Escritorio", carpeta_usuario("escritorio")), ("Imágenes", carpeta_usuario("imagenes")),
+               ("Capturas", os.path.join(carpeta_usuario("imagenes") or "", "Screenshots"))]
+    for donde, carpeta in lugares:
+        if not carpeta or not os.path.isdir(carpeta):
+            continue
+        try:
+            with os.scandir(carpeta) as it:
+                for e in it:
+                    if e.is_file() and not e.name.startswith(("~$", ".")) and not e.name.lower().endswith((".ini", ".lnk", ".url", ".tmp", ".crdownload", ".part", ".parte")):
+                        lista.append((e.stat().st_mtime, e.path, donde))
+        except OSError:
+            pass
+    lista.sort(reverse=True)
+    recientes = []
+    for _, ruta, donde in lista:
+        clave_r = os.path.normcase(ruta)
+        if clave_r in vistos:
+            continue
+        vistos.add(clave_r)
+        i = _info_archivo(ruta, donde)
+        if i:
+            recientes.append(i)
+        if len(recientes) >= 30:
+            break
+    return {"ok": True, "copiados": copiados, "recientes": recientes}
+
+
+def leer_trozo(ruta, pos, n):
+    clave_r = os.path.normcase(os.path.abspath(str(ruta)))
+    if time.time() - _ofrecidos.get(clave_r, 0) > 3600:
+        raise ValueError("Ese archivo no se puede pedir")
+    n = max(1, min(int(n), TROZO_MAX))
+    with open(clave_r, "rb") as f:
+        f.seek(max(0, int(pos)))
+        datos = f.read(n)
+        tam = os.fstat(f.fileno()).st_size
+    return {"ok": True, "datos": base64.b64encode(datos).decode(), "n": len(datos), "tam": tam, "fin": int(pos) + len(datos) >= tam}
+
+
+def recibir_trozo(orden):
+    """El movil manda un archivo a trozos; se guarda en Descargas\\Mando PC del usuario."""
+    ident = str(orden.get("id", ""))[:40]
+    pos = int(orden.get("pos", 0))
+    datos = base64.b64decode(orden.get("datos", "") or "")
+    ahora = time.time()
+    with _extras_cerrojo:
+        for k in [k for k, s in _subidas.items() if ahora - s["t"] > 600]:      # subidas abandonadas
+            s = _subidas.pop(k)
+            try:
+                s["f"].close()
+                os.remove(s["ruta"])
+            except OSError:
+                pass
+        s = _subidas.get(ident)
+        if pos == 0 and s is None:
+            final = _sin_repetir(carpeta_recibidos(), _nombre_seguro(orden.get("nombre")))
+            ruta = final + ".parte"
+            s = _subidas[ident] = {"f": open(ruta, "wb"), "ruta": ruta, "final": final, "n": 0, "t": ahora}
+        if s is None or pos != s["n"]:
+            raise ValueError("Se ha perdido un trozo del archivo")
+        s["f"].write(datos)
+        s["n"] += len(datos)
+        s["t"] = ahora
+        if s["n"] > 4 * 2**30:
+            raise ValueError("Archivo demasiado grande")
+        if not orden.get("fin"):
+            return {"ok": True, "n": s["n"]}
+        _subidas.pop(ident, None)
+        s["f"].close()
+        final = s["final"] if not os.path.exists(s["final"]) else _sin_repetir(os.path.dirname(s["final"]), os.path.basename(s["final"]))
+        os.replace(s["ruta"], final)
+    return {"ok": True, "n": s["n"], "guardado": os.path.basename(final)}
+
+
+_CARPETAS_FEAS = ("administrative tools", "herramientas", "windows tools", "system tools", "powershell", "accessibility",
+                  "accesibilidad", "startup", "inicio", "maintenance", "mantenimiento")
+
+
+def lista_programas():
+    """Programas del menu Inicio (para crear botones que los abren)."""
+    vistos, lista = set(), []
+    feos = ("uninstall", "desinstal", "readme", "léame", "leame", "help", "ayuda", "website", "documentation", "license")
+    for cual in ("programas", "programas_todos"):
+        raiz = carpeta_usuario(cual)
+        if not raiz or not os.path.isdir(raiz):
+            continue
+        for carpeta, subcarpetas, archivos in os.walk(raiz):
+            subcarpetas[:] = [c for c in subcarpetas if not any(x in c.lower() for x in _CARPETAS_FEAS)]
+            for a in archivos:
+                if not a.lower().endswith((".lnk", ".url")):
+                    continue
+                nombre = os.path.splitext(a)[0]
+                if nombre.startswith("@") or any(f in nombre.lower() for f in feos) or nombre.lower() in vistos:
+                    continue
+                vistos.add(nombre.lower())
+                lista.append({"nombre": nombre, "ruta": os.path.join(carpeta, a)})
+    lista.sort(key=lambda x: x["nombre"].lower())
+    return {"ok": True, "programas": lista[:400]}
+
+
+def abrir_destino(destino):
+    destino = str(destino or "").strip()
+    if not destino or len(destino) > 2000 or '"' in destino or any(ord(c) < 32 for c in destino):
+        raise ValueError("Eso no se puede abrir")
+    if re.match(r"^[a-z0-9.-]+\.[a-z]{2,}(/.*)?$", destino, re.I) and not os.path.exists(destino):
+        destino = "https://" + destino                       # "youtube.com" -> web
+    if re.match(r"^https?://", destino, re.I):
+        pass
+    elif re.match(r"^(ms-settings:|spotify:|steam:|discord:|mailto:|shell:)", destino, re.I):
+        pass
+    elif not os.path.exists(destino):
+        raise ValueError("No encuentro eso en el PC")
+    return {"ok": abrir_como_usuario(destino)}
+
+
 boton_mantenido = False
 ULTIMA_ACTIVIDAD = [0.0]   # cuando llego la ultima orden del movil (para la imagen en directo)
 
@@ -843,7 +1259,7 @@ def ejecutar(orden):
     global boton_mantenido
     seguir_escritorio()
     a = orden.get("a")
-    if a not in ("ping", "programas", "info"):
+    if a not in ("ping", "programas", "info", "estado_pc"):
         ULTIMA_ACTIVIDAD[0] = time.time()
     if a == "mover":
         dx, dy = int(orden.get("dx", 0)), int(orden.get("dy", 0))
@@ -916,13 +1332,35 @@ def ejecutar(orden):
         energia(a)
     elif a == "info":
         return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
-                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA}
+                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1}
     elif a == "recibida":
         # El movil ya tiene la clave (la recibio al buscar): dejar de darla a otros
         _marcar_clave_entregada()
     elif a == "pagina":
         # La app del movil se guarda esta pantalla si es mas nueva que la suya
         return {"ok": True, "v": VERSION_PAGINA, "html": PAGINA_TXT}
+    elif a == "portapapeles_leer":
+        r = leer_portapapeles()
+        r.pop("archivos", None)
+        return r
+    elif a == "portapapeles_poner":
+        ok = poner_portapapeles(str(orden.get("t", ""))[:200000])
+        if ok and orden.get("pegar"):
+            time.sleep(0.05)
+            pulsar_combinacion(["ctrl", "v"])
+        return {"ok": ok}
+    elif a == "archivos_pc":
+        return archivos_del_pc()
+    elif a == "archivo_leer":
+        return leer_trozo(orden.get("ruta"), orden.get("pos", 0), orden.get("n", 256 * 1024))
+    elif a == "archivo_subir":
+        return recibir_trozo(orden)
+    elif a == "programas_pc":
+        return lista_programas()
+    elif a == "abrir":
+        return abrir_destino(orden.get("destino"))
+    elif a == "estado_pc":
+        return estado_pc()
     elif a != "ping":
         raise ValueError("Orden desconocida")
     return {"ok": True, "mantenido": boton_mantenido, "c": pos_cursor()}
@@ -1470,7 +1908,7 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta not in ("/orden", "/pantalla", "/mostrar-clave"):
             return self._responder(404, b"{}")
         try:
-            largo = min(int(self.headers.get("Content-Length", 0)), 100000)
+            largo = min(int(self.headers.get("Content-Length", 0)), 600000)
             orden = json.loads(self.rfile.read(largo) or b"{}")
             if not isinstance(orden, dict):
                 raise ValueError

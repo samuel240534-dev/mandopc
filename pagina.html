@@ -263,6 +263,35 @@ button.brilla, button.b:active { background-image: none !important; }
     box-shadow: 0 0 14px var(--acento); }
   #burbujaVol span { position: absolute; left: 0; right: 0; top: 8px; text-align: center; font-weight: 700; font-size: 15px; color: #fff;
     text-shadow: 0 1px 3px rgba(0,0,0,.8); }
+  /* ---- Móvil y PC, mis botones, estado del PC ---- */
+  h3 .pista { color: var(--suave); opacity: .7; font-weight: 400; }
+  .estadoPC { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
+  .estadoPC > div { border: 1px solid var(--bordeSuave); border-radius: 12px; padding: 8px 6px 7px; text-align: center; min-width: 0;
+    background: linear-gradient(160deg, #2a2f37, #16191d); box-shadow: 3px 3px 8px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.08); }
+  .estadoPC small { display: block; font-size: 11px; color: var(--suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .estadoPC b { display: block; font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; margin: 2px 0 1px; white-space: nowrap; }
+  .estadoPC em { display: block; font-style: normal; font-size: 10px; color: var(--suave); min-height: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .estadoPC i { display: block; height: 4px; border-radius: 2px; background: var(--sup2); margin-top: 5px; overflow: hidden; }
+  .estadoPC u { display: block; height: 100%; background: var(--acento); box-shadow: 0 0 6px var(--acento); transition: width .6s; }
+  .estadoPC u.alto { background: #ff4d6d; box-shadow: 0 0 6px #ff4d6d; }
+  button.ico.nuevoB { border-style: dashed !important; }
+  button.ico.nuevoB span { color: var(--suave); }
+  .listaFilas { display: flex; flex-direction: column; gap: 6px; }
+  .listaFilas button { display: flex; align-items: center; gap: 12px; text-align: left; min-height: 56px; padding: 8px 12px; border-radius: 12px;
+    border: 1px solid var(--bordeSuave); background: var(--sup); color: var(--texto); }
+  .listaFilas button svg { width: 26px; height: 26px; flex: none; fill: none; stroke: var(--acento); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .listaFilas button span { display: flex; flex-direction: column; min-width: 0; }
+  .listaFilas button b { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .listaFilas button small { font-size: 12px; color: var(--suave); }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips button { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--borde); background: var(--sup); color: var(--texto); font-size: 15px; }
+  #hojaPegar textarea { min-height: 140px; margin: 8px 0; }
+  #progreso { position: fixed; left: 10px; right: 10px; top: 10px; z-index: 10; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--borde);
+    background: linear-gradient(160deg, #2e333c, #14161a); box-shadow: var(--brillo), 0 8px 24px rgba(0,0,0,.6); font-size: 13px; }
+  #progreso span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 7px; }
+  #progreso i { display: block; height: 6px; border-radius: 3px; background: var(--sup2); overflow: hidden; }
+  #progreso u { display: block; height: 100%; width: 0; background: var(--acento); box-shadow: 0 0 8px var(--acento); transition: width .2s; }
+  .escribirBotones button.ico.activo { color: #ff4d6d; box-shadow: 0 0 12px rgba(255, 77, 109, .6) !important; }
 </style>
 </head>
 <body>
@@ -328,6 +357,37 @@ button.brilla, button.b:active { background-image: none !important; }
   <div class="hojaCuerpo" id="ajustesCuerpo"></div>
 </div>
 
+<div id="hojaArchivos" class="hoja" hidden>
+  <div class="hojaCab"><h2>Traer del PC</h2><button id="cerrarArchivos" aria-label="Cerrar"></button></div>
+  <div class="hojaCuerpo" id="listaArchivos"></div>
+</div>
+
+<div id="hojaPegar" class="hoja" hidden>
+  <div class="hojaCab"><h2>Pegar en el PC</h2><button id="cerrarPegar" aria-label="Cerrar"></button></div>
+  <div class="hojaCuerpo">
+    <p class="nota">Mantén pulsado el cuadro, toca «Pegar» y después «Pegar en el PC».</p>
+    <textarea id="pegarTexto" rows="5" placeholder="Mantén pulsado aquí y toca Pegar"></textarea>
+    <button class="guardarPC" id="pegarOk">Pegar en el PC</button>
+  </div>
+</div>
+
+<div id="hojaBoton" class="hoja" hidden>
+  <div class="hojaCab"><h2>Nuevo botón</h2><button id="cerrarBoton" aria-label="Cerrar"></button></div>
+  <div class="hojaCuerpo">
+    <h3>Webs rápidas</h3>
+    <div class="chips" id="sugerencias"></div>
+    <h3>Otra web</h3>
+    <label class="campo">Nombre del botón<input id="botonNombre" placeholder="Por ejemplo: El tiempo" autocomplete="off"></label>
+    <label class="campo">Web que abre<input id="botonWeb" placeholder="eltiempo.es" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+    <button class="guardarPC" id="guardarBoton">Guardar botón</button>
+    <h3>Programas del PC</h3>
+    <label class="campo"><input id="buscarPrograma" placeholder="Buscar programa…" autocomplete="off"></label>
+    <div class="listaFilas" id="listaProgramas"></div>
+  </div>
+</div>
+
+<div id="progreso" hidden><span id="progresoTxt"></span><i><u id="progresoBarra"></u></i></div>
+
 <main id="principal">
   <!-- ===== RATON ===== -->
   <section class="vista activa" id="v-raton">
@@ -348,13 +408,12 @@ button.brilla, button.b:active { background-image: none !important; }
   <section class="vista" id="v-teclado">
     <div class="scroll">
       <div class="escribir">
-        <textarea id="texto" rows="2" placeholder="Escribe o dicta aquí"></textarea>
+        <textarea id="texto" rows="2" enterkeyhint="enter" autocomplete="off" aria-label="Escribe o dicta aquí"></textarea>
         <div class="escribirBotones">
-          <button class="b ico enviar" id="enviarTexto" aria-label="Enviar texto"></button>
-          <button class="b ico" id="conIntro" aria-label="Pulsar Intro después"></button>
-          <button class="b ico" id="alMomento" aria-label="Escribir al momento"></button>
+          <button class="b ico" id="dictar" aria-label="Dictar con la voz"></button>
         </div>
       </div>
+      <div class="nota">Lo que escribas sale en el ordenador al momento. El Intro de tu teclado es el Intro del ordenador.</div>
       <h3>Mis frases</h3>
       <div id="frases"></div>
       <div id="iconosTeclado"></div>
@@ -364,6 +423,12 @@ button.brilla, button.b:active { background-image: none !important; }
   <!-- ===== ATAJOS ===== -->
   <section class="vista" id="v-atajos">
     <div class="scroll">
+      <div class="estadoPC" id="estadoPC" hidden></div>
+      <h3>Móvil y PC</h3>
+      <div class="grupo" id="movilPC"></div>
+      <h3>Mis botones <span class="pista">· mantén pulsado para borrar</span></h3>
+      <div class="grupo" id="misBotones"></div>
+      <input type="file" id="elegirArchivos" multiple hidden>
       <div id="iconos"></div>
       <h3 id="tituloSensib">Sensibilidad del ratón</h3>
       <div class="sensib" id="sensib">
@@ -435,7 +500,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 17;
+const VERSION_PAGINA = 18;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1211,47 +1276,37 @@ rueda.addEventListener("touchmove", (e) => {
 }, { passive: false });
 rueda.addEventListener("touchend", (e) => { e.preventDefault(); soltarRueda(e.timeStamp); }, { passive: false });
 
-// ---- Texto ----
-let conIntro = false;
-$("enviarTexto").innerHTML = svg("enviar") + "<span>Enviar</span>";
-$("conIntro").innerHTML = svg("intro") + "<span>+ Intro</span>";
-$("conIntro").onclick = () => { vibrar(); conIntro = !conIntro; $("conIntro").classList.toggle("activo", conIntro); };
-// «Al momento»: cada letra sale en el PC mientras escribes (también el dictado y las correcciones)
+// ---- Texto: todo lo que escribes sale en el PC al momento (también el dictado y las correcciones).
+// El Intro del teclado del móvil es el Intro del PC. El cuadro empieza con un carácter invisible:
+// así el botón de borrar del móvil también borra en el PC aunque el cuadro esté vacío.
+const INV = "\u200B", caja = $("texto");
 let vivoTxt = "";
-Object.assign(ICONO, { rayo: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>' });
-$("alMomento").innerHTML = svg("rayo") + "<span>Al momento</span>";
-function ponerAlMomento(on) {
-  AJ.alMomento = on; guardarAJ();
-  $("alMomento").classList.toggle("activo", on);
-  $("conIntro").hidden = on;
-  vivoTxt = on ? Array.from($("texto").value).join("") : "";
-  $("texto").placeholder = on ? "Lo que escribas sale en el ordenador al momento" : "Escribe o dicta aquí";
-  $("enviarTexto").innerHTML = svg(on ? "intro" : "enviar") + "<span>" + (on ? "Intro" : "Enviar") + "</span>";
-}
-$("alMomento").onclick = () => { vibrar(); ponerAlMomento(!AJ.alMomento); if (AJ.alMomento) { $("texto").value = ""; vivoTxt = ""; $("texto").focus(); } };
-$("texto").addEventListener("input", () => {
-  if (!AJ.alMomento || !clave) return;
-  const antes = Array.from(vivoTxt), ahora = Array.from($("texto").value);
+function textoCaja() { return caja.value.replace(/\u200B/g, ""); }
+function limpiarCaja() { caja.value = INV; vivoTxt = ""; try { caja.setSelectionRange(1, 1); } catch (e) {} }
+function mandarIntro() { vibrar(); enviarRapido({ a: "teclas", t: ["intro"] }); limpiarCaja(); }
+function sincronizarCaja() {
+  if (!caja.value.startsWith(INV)) {                 // se borró el carácter invisible
+    const v = textoCaja();
+    if (!v && !vivoTxt) { if (clave) enviarRapido({ a: "texto", t: "\b" }); limpiarCaja(); return; }
+    const p = caja.selectionStart;
+    caja.value = INV + v; try { caja.setSelectionRange(p + 1, p + 1); } catch (e) {}
+  }
+  const v = textoCaja();
+  const antes = Array.from(vivoTxt), ahora = Array.from(v);
   let p = 0;
   while (p < antes.length && p < ahora.length && antes[p] === ahora[p]) p++;
   const envio = "\b".repeat(antes.length - p) + ahora.slice(p).join("");
-  vivoTxt = $("texto").value;
-  if (envio) enviarRapido({ a: "texto", t: envio });
+  vivoTxt = v;
+  if (envio && clave) enviarRapido({ a: "texto", t: envio });
+  if (v.includes("\n")) limpiarCaja();               // el teclado metió un salto de línea: ya salió como Intro
+}
+caja.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); mandarIntro(); } });
+caja.addEventListener("beforeinput", (e) => {
+  if (e.inputType === "insertLineBreak" || e.inputType === "insertParagraph") { e.preventDefault(); mandarIntro(); }
 });
-ponerAlMomento(!!AJ.alMomento);
-$("enviarTexto").onclick = async () => {
-  vibrar();
-  if (AJ.alMomento) {                     // en «Al momento» este botón es Intro
-    enviarRapido({ a: "teclas", t: ["intro"] });
-    $("texto").value = ""; vivoTxt = "";
-    return;
-  }
-  const t = $("texto").value;
-  if (!t) return;
-  const r = await orden({ a: "texto", t });
-  if (r && conIntro) await orden({ a: "teclas", t: ["intro"] });
-  if (r) $("texto").value = "";
-};
+caja.addEventListener("input", sincronizarCaja);
+caja.addEventListener("focus", () => { if (!caja.value) limpiarCaja(); });
+limpiarCaja();
 
 // ---- Mis frases: textos que usas mucho (correo, dirección, saludos…) con un solo toque ----
 // Guardar: escribe en el cuadro y toca «Guardar lo escrito». Borrar: mantener pulsada la frase y tocar otra vez.
@@ -1278,8 +1333,7 @@ function pintarFrases() {
       if (fueLargo) { fueLargo = false; return; }
       if (armado) { desarmar(); FRASES.splice(i, 1); guardarFrases(); pintarFrases(); toast("Frase borrada"); return; }
       vibrar();
-      const r = await orden({ a: "texto", t: f });
-      if (r && conIntro && !AJ.alMomento) await orden({ a: "teclas", t: ["intro"] });
+      await orden({ a: "texto", t: f });
     };
     c.appendChild(b);
   });
@@ -1287,16 +1341,354 @@ function pintarFrases() {
   n.innerHTML = svg("mas") + "<span>Guardar lo escrito como frase</span>";
   n.onclick = () => {
     vibrar();
-    const t = $("texto").value.trim();
+    const t = textoCaja().trim();
     if (!t) { toast("Escribe primero la frase en el cuadro de arriba"); $("texto").focus(); return; }
     if (FRASES.includes(t)) { toast("Esa frase ya está guardada"); return; }
     FRASES.push(t); guardarFrases(); pintarFrases();
-    if (!AJ.alMomento) $("texto").value = "";
     toast("Frase guardada");
   };
   c.appendChild(n);
 }
 pintarFrases();
+
+// =====================================================================
+//  Móvil ⇄ PC: dictado, copiar y pegar, archivos, mis botones y estado del PC
+// =====================================================================
+Object.assign(ICONO, {
+  microfono: MICRO,
+  equis: '<path d="M6 6l12 12M18 6L6 18"/>',
+  subir: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  bajar: '<path d="M12 4v12M7 11l5 5 5-5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  globo: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  ventana: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M6 7h.01M8.5 7h.01"/>',
+  archivo: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/>',
+  foto: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+});
+const APPN = window.AndroidApp || null;                 // la app de Android (las funciones nuevas solo en la app nueva)
+const enLaApp = !!APPN;
+const appPuede = (f) => !!(APPN && typeof APPN[f] === "function");
+const FALTA_APP = "Para esto hace falta la app nueva del móvil (te la paso para instalar)";
+
+// ---- Dictado por voz: lo que dices se escribe en el cuadro y sale en el PC al momento ----
+$("dictar").innerHTML = svg("microfono") + "<span>Dictar</span>";
+function insertarEnCaja(t) {
+  t = String(t || "").trim();
+  if (!t) return;
+  const v = textoCaja();
+  caja.value = INV + v + (v && !/\s$/.test(v) ? " " : "") + t;
+  sincronizarCaja();
+}
+window.__dictado = (t) => { $("dictar").classList.remove("activo"); if (t) insertarEnCaja(t); else toast("No te he entendido. Prueba otra vez"); };
+$("dictar").onclick = () => {
+  vibrar();
+  if (appPuede("dictar")) { $("dictar").classList.add("activo"); APPN.dictar(); return; }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR && !enLaApp) {
+    const r = new SR(); r.lang = "es-ES"; r.interimResults = false;
+    r.onresult = (e) => insertarEnCaja(e.results[0][0].transcript);
+    r.onerror = () => toast("No te he entendido. Prueba otra vez");
+    r.onend = () => $("dictar").classList.remove("activo");
+    $("dictar").classList.add("activo"); r.start(); toast("Habla ahora…");
+    return;
+  }
+  caja.focus();
+  toast("Toca el micrófono de tu teclado y habla: se escribe en el PC al momento");
+};
+
+// ---- Copiar y pegar entre el móvil y el PC ----
+async function copiarEnMovil(t) {
+  if (appPuede("copiar")) { APPN.copiar(t); return true; }
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {}
+  const ta = document.createElement("textarea");
+  ta.value = t; ta.readOnly = true; ta.style.cssText = "position:fixed;opacity:0;left:0;top:0";
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+  ta.remove();
+  return ok;
+}
+async function leerMovil() {
+  if (appPuede("leerPortapapeles")) return APPN.leerPortapapeles();
+  if (!navigator.clipboard || !navigator.clipboard.readText) return null;
+  try { return await Promise.race([navigator.clipboard.readText(), new Promise((ok) => setTimeout(() => ok(null), 1500))]); }
+  catch (e) { return null; }
+}
+const cortito = (t) => { t = t.replace(/\s+/g, " ").trim(); return t.length > 40 ? t.slice(0, 40) + "…" : t; };
+async function copiarDelPC() {
+  const r = await orden({ a: "portapapeles_leer" });
+  if (!r || !r.ok) return toast("No pude leer lo copiado en el PC");
+  if (!r.texto) return toast("En el PC no hay texto copiado. Si copiaste archivos, usa «Traer del PC»");
+  toast((await copiarEnMovil(r.texto)) ? "Copiado en el móvil: «" + cortito(r.texto) + "»" : "No pude copiarlo en el móvil");
+}
+async function pegarEnPC(t) {
+  const r = await orden({ a: "portapapeles_poner", t, pegar: true });
+  toast(r && r.ok ? "Pegado en el PC: «" + cortito(t) + "»" : "No pude pegarlo en el PC");
+}
+$("cerrarPegar").innerHTML = svg("equis");
+$("cerrarPegar").onclick = () => { vibrar(); $("hojaPegar").hidden = true; };
+$("pegarOk").onclick = () => {
+  vibrar();
+  const t = $("pegarTexto").value;
+  if (!t) return toast("Primero pega aquí el texto (mantén pulsado el cuadro y toca Pegar)");
+  $("hojaPegar").hidden = true; $("pegarTexto").value = "";
+  pegarEnPC(t);
+};
+async function pegarDelMovil() {
+  const t = await leerMovil();
+  if (t) return pegarEnPC(t);
+  if (t === "") return toast("En el móvil no hay texto copiado");
+  $("pegarTexto").value = ""; $("hojaPegar").hidden = false;     // no se puede leer solo: lo pegas tú en un cuadro
+  setTimeout(() => $("pegarTexto").focus(), 100);
+}
+
+// ---- Archivos y fotos ----
+const progreso = {
+  poner(texto, f) {
+    $("progreso").hidden = false;
+    $("progresoTxt").textContent = texto;
+    $("progresoBarra").style.width = Math.round(Math.max(0, Math.min(1, f)) * 100) + "%";
+  },
+  quitar() { $("progreso").hidden = true; },
+};
+function tamBonito(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return Math.round(n / 1024) + " KB";
+  if (n < 1073741824) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace(".", ",") + " MB";
+  return (n / 1073741824).toFixed(1).replace(".", ",") + " GB";
+}
+function haceCuanto(seg) {
+  const s = Date.now() / 1000 - seg;
+  if (s < 90) return "ahora";
+  if (s < 3600) return "hace " + Math.round(s / 60) + " min";
+  if (s < 86400) return "hace " + Math.round(s / 3600) + " h";
+  const d = Math.round(s / 86400); return d === 1 ? "ayer" : "hace " + d + " días";
+}
+function aBase64(blob) {
+  return new Promise((ok, mal) => {
+    const fr = new FileReader();
+    fr.onload = () => ok(String(fr.result).split(",")[1] || "");
+    fr.onerror = () => mal(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+function deBase64(b64) { const s = atob(b64), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+let pasando = false;
+async function subirArchivo(f, i, total) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const trozo = via === "bt" ? 96 * 1024 : 256 * 1024;
+  const quien = (total > 1 ? "(" + i + "/" + total + ") " : "") + f.name;
+  let pos = 0, r = null;
+  do {
+    const parte = f.slice(pos, pos + trozo);
+    const fin = pos + parte.size >= f.size;
+    r = await orden({ a: "archivo_subir", id, nombre: f.name, pos, datos: await aBase64(parte), fin });
+    if (!r || !r.ok) { toast("No se pudo mandar " + f.name + (r && r.error ? ": " + r.error : "")); return false; }
+    pos += parte.size;
+    progreso.poner("Mandando al PC " + quien + " · " + tamBonito(pos) + " de " + tamBonito(f.size), f.size ? pos / f.size : 1);
+  } while (pos < f.size);
+  return r.guardado || f.name;
+}
+$("elegirArchivos").onchange = async (e) => {
+  const lista = Array.from(e.target.files || []);
+  e.target.value = "";
+  if (!lista.length || pasando) return;
+  pasando = true;
+  let hechos = [];
+  try {
+    for (let i = 0; i < lista.length; i++) { const g = await subirArchivo(lista[i], i + 1, lista.length); if (!g) break; hechos.push(g); }
+  } finally { pasando = false; progreso.quitar(); }
+  if (hechos.length) { vibrarMs(30); toast((hechos.length === 1 ? "«" + hechos[0] + "» guardado" : hechos.length + " archivos guardados") + " en el PC: Descargas › Mando PC"); }
+};
+function mandarAlPC() {
+  if (pasando) return toast("Espera a que termine el archivo de ahora");
+  if (enLaApp && !appPuede("puedeElegirArchivos")) return toast(FALTA_APP);
+  $("elegirArchivos").click();
+}
+async function traerArchivo(it) {
+  if (pasando) return toast("Espera a que termine el archivo de ahora");
+  if (enLaApp && !appPuede("guardarInicio")) return toast(FALTA_APP);
+  pasando = true;
+  const trozo = via === "bt" ? 128 * 1024 : 384 * 1024;
+  let id = enLaApp ? APPN.guardarInicio(it.nombre) : -1, partes = [], pos = 0, bien = false;
+  try {
+    if (enLaApp && id < 0) throw 0;
+    while (true) {
+      const r = await orden({ a: "archivo_leer", ruta: it.ruta, pos, n: trozo });
+      if (!r || !r.ok) throw 0;
+      if (enLaApp) { if (!APPN.guardarTrozo(id, r.datos)) throw 0; }
+      else partes.push(deBase64(r.datos));
+      pos += r.n;
+      progreso.poner("Trayendo " + it.nombre + " · " + tamBonito(pos) + " de " + tamBonito(r.tam), r.tam ? pos / r.tam : 1);
+      if (r.fin || !r.n) break;
+    }
+    bien = true;
+  } catch (e) {
+    if (enLaApp && id >= 0) APPN.guardarCancelar(id);
+  } finally { pasando = false; progreso.quitar(); }
+  if (!bien) return toast("No se pudo traer " + it.nombre);
+  vibrarMs(30);
+  if (enLaApp) {
+    const donde = APPN.guardarFin(id);
+    return toast(donde ? "Guardado en el móvil: " + donde : "No se pudo guardar en el móvil");
+  }
+  const url = URL.createObjectURL(new Blob(partes));
+  const a = document.createElement("a"); a.href = url; a.download = it.nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast("Descargado: " + it.nombre);
+}
+const ES_FOTO = /\.(jpe?g|png|gif|webp|heic|bmp)$/i;
+function filaArchivo(it) {
+  const b = document.createElement("button");
+  b.innerHTML = svg(ES_FOTO.test(it.nombre) ? "foto" : "archivo") + "<span><b></b><small></small></span>";
+  b.querySelector("b").textContent = it.nombre;
+  b.querySelector("small").textContent = [it.donde, tamBonito(it.tam), haceCuanto(it.fecha)].filter(Boolean).join(" · ");
+  b.onclick = () => { vibrar(); $("hojaArchivos").hidden = true; traerArchivo(it); };
+  return b;
+}
+async function abrirTraer() {
+  if (enLaApp && !appPuede("guardarInicio")) return toast(FALTA_APP);
+  const c = $("listaArchivos");
+  c.innerHTML = '<p class="nota">Buscando en el PC…</p>';
+  $("hojaArchivos").hidden = false;
+  const r = await orden({ a: "archivos_pc" });
+  c.innerHTML = "";
+  if (!r || !r.ok) { c.innerHTML = '<p class="nota">No pude ver los archivos del PC.</p>'; return; }
+  const poner = (titulo, lista) => {
+    if (!lista.length) return;
+    const h = document.createElement("h3"); h.textContent = titulo;
+    const l = document.createElement("div"); l.className = "listaFilas";
+    lista.forEach((it) => l.appendChild(filaArchivo(it)));
+    c.append(h, l);
+  };
+  poner("Lo que has copiado en el PC", r.copiados);
+  poner("Últimos archivos del PC", r.recientes);
+  const n = document.createElement("p"); n.className = "nota";
+  n.textContent = "Para traer otro archivo: en el PC, selecciónalo y pulsa Copiar (Ctrl+C). Saldrá arriba del todo.";
+  c.appendChild(n);
+}
+$("cerrarArchivos").innerHTML = svg("equis");
+$("cerrarArchivos").onclick = () => { vibrar(); $("hojaArchivos").hidden = true; };
+
+[["subir", "Mandar al PC", mandarAlPC], ["bajar", "Traer del PC", abrirTraer],
+ ["copiar", "Copiar del PC", copiarDelPC], ["pegar", "Pegar en el PC", pegarDelMovil]].forEach(([ic, tx, f]) => {
+  const b = document.createElement("button"); b.className = "b ico";
+  b.innerHTML = svg(ic) + "<span></span>"; b.querySelector("span").textContent = tx; b.setAttribute("aria-label", tx);
+  b.onclick = () => { vibrar(); if (!clave) return; f(); };
+  $("movilPC").appendChild(b);
+});
+
+// ---- Mis botones: abrir programas o webs del PC con un toque ----
+// Borrar: mantener pulsado el botón y tocarlo otra vez.
+let MISB = [];
+try { MISB = JSON.parse(localStorage.getItem("misBotones") || "[]"); } catch (e) { MISB = []; }
+function guardarMisB() { localStorage.setItem("misBotones", JSON.stringify(MISB)); }
+function pintarMisB() {
+  const c = $("misBotones"); c.innerHTML = "";
+  MISB.forEach((m, i) => {
+    const b = document.createElement("button"); b.className = "b ico";
+    b.innerHTML = svg(m.w ? "globo" : "ventana") + "<span></span>";
+    const lbl = b.querySelector("span"); lbl.textContent = m.n; b.setAttribute("aria-label", m.n);
+    let armado = null, largo = null, fueLargo = false;
+    const desarmar = () => { clearTimeout(armado); armado = null; b.classList.remove("on"); lbl.textContent = m.n; };
+    b.addEventListener("pointerdown", () => {
+      fueLargo = false;
+      largo = setTimeout(() => { fueLargo = true; vibrarMs(30); b.classList.add("on"); lbl.textContent = "¿Borrar?"; armado = setTimeout(desarmar, 4000); }, 600);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => clearTimeout(largo)));
+    b.onclick = async () => {
+      if (fueLargo) { fueLargo = false; return; }
+      if (armado) { desarmar(); MISB.splice(i, 1); guardarMisB(); pintarMisB(); toast("Botón borrado"); return; }
+      vibrar();
+      const r = await orden({ a: "abrir", destino: m.d });
+      if (r && r.ok) toast("Abriendo " + m.n + "…");
+      else toast("No se pudo abrir " + m.n + (r && r.error ? ": " + r.error : ""));
+    };
+    c.appendChild(b);
+  });
+  const n = document.createElement("button"); n.className = "b ico nuevoB";
+  n.innerHTML = svg("mas") + "<span>Nuevo botón</span>";
+  n.onclick = () => { vibrar(); abrirNuevoBoton(); };
+  c.appendChild(n);
+}
+const SUGERENCIAS = [["YouTube", "youtube.com"], ["Netflix", "netflix.com"], ["Spotify", "open.spotify.com"], ["Google", "google.com"],
+  ["WhatsApp", "web.whatsapp.com"], ["Gmail", "mail.google.com"], ["Twitch", "twitch.tv"], ["Prime Video", "primevideo.com"]];
+let PROGS = null;
+function crearBoton(nombre, destino, esWeb) {
+  nombre = (nombre || "").trim().slice(0, 24); destino = (destino || "").trim();
+  if (!destino) return toast("Escribe la web o elige un programa");
+  if (!nombre) nombre = esWeb ? destino.replace(/^https?:\/\//i, "").replace(/^www\./i, "").split(/[/.]/)[0] : "Programa";
+  MISB.push({ n: nombre, d: destino, w: esWeb ? 1 : 0 }); guardarMisB(); pintarMisB();
+  $("hojaBoton").hidden = true; toast("Botón «" + nombre + "» creado");
+}
+function pintarProgs() {
+  const c = $("listaProgramas"), q = $("buscarPrograma").value.trim().toLowerCase();
+  c.innerHTML = "";
+  if (!PROGS) { c.innerHTML = '<p class="nota">Buscando los programas del PC…</p>'; return; }
+  const l = PROGS.filter((p) => !q || p.nombre.toLowerCase().includes(q)).slice(0, 80);
+  if (!l.length) { c.innerHTML = '<p class="nota">No encuentro ese programa.</p>'; return; }
+  l.forEach((p) => {
+    const b = document.createElement("button");
+    b.innerHTML = svg("ventana") + "<span><b></b></span>"; b.querySelector("b").textContent = p.nombre;
+    b.onclick = () => { vibrar(); crearBoton($("botonNombre").value || p.nombre, p.ruta, false); };
+    c.appendChild(b);
+  });
+}
+async function abrirNuevoBoton() {
+  $("botonNombre").value = ""; $("botonWeb").value = ""; $("buscarPrograma").value = "";
+  $("hojaBoton").hidden = false;
+  pintarProgs();
+  if (!PROGS) {
+    const r = await orden({ a: "programas_pc" });
+    PROGS = r && r.ok ? r.programas : [];
+    if (!r || !r.ok) PROGS = null;
+    pintarProgs();
+    if (!PROGS) $("listaProgramas").innerHTML = '<p class="nota">No pude ver los programas del PC.</p>';
+  }
+}
+const sug = $("sugerencias");
+SUGERENCIAS.forEach(([n, w]) => {
+  const b = document.createElement("button"); b.textContent = n;
+  b.onclick = () => { vibrar(); crearBoton(n, w, true); };
+  sug.appendChild(b);
+});
+$("buscarPrograma").addEventListener("input", pintarProgs);
+$("guardarBoton").onclick = () => { vibrar(); crearBoton($("botonNombre").value, $("botonWeb").value, true); };
+$("cerrarBoton").innerHTML = svg("equis");
+$("cerrarBoton").onclick = () => { vibrar(); $("hojaBoton").hidden = true; };
+pintarMisB();
+
+// ---- Estado del PC: procesador, memoria, temperatura y batería (o disco) ----
+function cajaEstado(nombre, valor, detalle, pct) {
+  const d = document.createElement("div");
+  d.innerHTML = "<small></small><b></b><em></em><i><u></u></i>";
+  d.querySelector("small").textContent = nombre;
+  d.querySelector("b").textContent = valor;
+  d.querySelector("em").textContent = detalle || "";
+  const u = d.querySelector("u");
+  if (pct == null) d.querySelector("i").style.visibility = "hidden";
+  else { u.style.width = Math.max(2, Math.min(100, pct)) + "%"; if (pct >= 85) u.className = "alto"; }
+  return d;
+}
+let estadoPidiendo = false;
+async function pintarEstadoPC() {
+  if (estadoPidiendo || !clave || document.hidden || vistaActual !== "atajos" || document.body.classList.contains("enInicio")) return;
+  estadoPidiendo = true;
+  const r = await orden({ a: "estado_pc" });
+  estadoPidiendo = false;
+  const c = $("estadoPC");
+  if (!r || !r.ok) { if (r && r.error) c.hidden = true; return; }
+  c.hidden = false; c.innerHTML = "";
+  const coma = (n) => String(n).replace(".", ",");
+  c.appendChild(cajaEstado("Procesador", r.cpu + " %", "", r.cpu));
+  c.appendChild(cajaEstado("Memoria", r.ram + " %", coma(r.ram_usada) + " de " + coma(r.ram_total) + " GB", r.ram));
+  c.appendChild(cajaEstado("Temperatura", r.temp == null ? "—" : r.temp + " °C", r.temp == null ? "tu PC no la da" : "",
+    r.temp == null ? null : Math.min(100, r.temp)));
+  if (r.bateria) c.appendChild(cajaEstado("Batería", r.bateria.nivel + " %", r.bateria.cargando ? "cargando" : "", r.bateria.nivel));
+  else if (r.disco) c.appendChild(cajaEstado("Disco", r.disco.libre + " GB", "libres de " + r.disco.total, 100 - 100 * r.disco.libre / r.disco.total));
+  c.title = "Encendido desde hace " + Math.floor(r.encendido / 3600) + " h " + Math.floor(r.encendido % 3600 / 60) + " min";
+}
+setInterval(pintarEstadoPC, 3000);
+document.querySelectorAll(".pestana").forEach((p) => p.addEventListener("click", () => setTimeout(pintarEstadoPC, 0)));
 
 // ---- Pantalla: ver el ordenador y tocar para hacer clic ----
 const visor = $("visor"), img = $("pantallaImg");
