@@ -507,13 +507,15 @@ const ICONO = {
 // [símbolo, texto pequeño, qué hace]. "teclas" = combinación; "!" = orden del PC; "?" = pide confirmar
 // Tres teclas juntas (Ctrl + Shift + B)
 Object.assign(ICONO, { teclasCSB: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>' });
+// Recorte de pantalla de Windows (Win + Shift + S): esquinas de un recuadro
+Object.assign(ICONO, { recorte: '<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M9 12h6M12 9v6"/>' });
 const GRUPOS = [
   ["Imagen y sonido", [["zoomMas", "Ampliar", "zoom+"], ["zoomMenos", "Quitar zoom", "zoom-"], ["sonido", "Sonido: sí", "sonido"]]],
   ["Ordenador", [
     ["cerrar", "Cerrar", "alt+f4"], ["minimizar", "Minimizar", "win+abajo"],
     ["escritorio", "Escritorio", "win+d"], ["buscar", "Buscar", "win"],
     ["deshacer", "Deshacer", "ctrl+z"], ["guardar", "Guardar", "ctrl+s"],
-    ["teclasCSB", "Ctrl+Shift+B", "ctrl+shift+b"],
+    ["teclasCSB", "Ctrl+Shift+B", "ctrl+shift+b"], ["recorte", "Recorte", "win+shift+s"],
   ]],
   ["Música", [["volMenos", "Bajar", "volmenos"], ["play", "Play", "play"], ["volMas", "Subir", "volmas"], ["silencio", "Silencio", "silencio"]]],
   ["Energía", [["bloquear", "Bloquear", "!bloquear"], ["suspender", "Suspender", "?suspender"],
@@ -522,7 +524,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 22;
+const VERSION_PAGINA = 24;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1350,9 +1352,14 @@ limpiarCaja();
 let FRASES = [];
 try { FRASES = JSON.parse(localStorage.getItem("frases") || "[]"); } catch (e) { FRASES = []; }
 function guardarFrases() { localStorage.setItem("frases", JSON.stringify(FRASES)); }
+// Las frases que más usas suben arriba solas (se ordenan al abrir la app, no mientras las tocas)
+let USO_FRASES = {};
+try { USO_FRASES = JSON.parse(localStorage.getItem("frasesUso") || "{}"); } catch (e) { USO_FRASES = {}; }
+function contarFrase(f) { USO_FRASES[f] = (USO_FRASES[f] || 0) + 1; localStorage.setItem("frasesUso", JSON.stringify(USO_FRASES)); }
+FRASES.sort((a, b) => (USO_FRASES[b] || 0) - (USO_FRASES[a] || 0));
 function pintarFrases() {
   const c = $("frases"); c.innerHTML = "";
-  FRASES.forEach((f, i) => {
+  FRASES.forEach((f) => {
     const b = document.createElement("button"); b.className = "b frase"; b.textContent = f;
     let armado = null, largo = null, fueLargo = false;
     const desarmar = () => { clearTimeout(armado); armado = null; b.classList.remove("on"); b.textContent = f; };
@@ -1368,8 +1375,11 @@ function pintarFrases() {
     b.addEventListener("contextmenu", (e) => e.preventDefault());
     b.onclick = async () => {
       if (fueLargo) { fueLargo = false; return; }
-      if (armado) { desarmar(); FRASES.splice(i, 1); guardarFrases(); pintarFrases(); toast("Frase borrada"); return; }
-      vibrar();
+      if (armado) {
+        desarmar(); FRASES.splice(FRASES.indexOf(f), 1); delete USO_FRASES[f];
+        localStorage.setItem("frasesUso", JSON.stringify(USO_FRASES)); guardarFrases(); pintarFrases(); toast("Frase borrada"); return;
+      }
+      vibrar(); contarFrase(f);
       await orden({ a: "texto", t: f });
     };
     c.appendChild(b);
