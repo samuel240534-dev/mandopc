@@ -9,6 +9,7 @@ import base64
 import ctypes
 import hashlib
 import gzip
+import http.client
 import struct
 import subprocess
 import time
@@ -1956,6 +1957,13 @@ def arrancar_busqueda():
     return "activada"
 
 
+def archivo_ultron():
+    """Donde deja Ultron su puerto y su llave (carpeta privada del usuario)."""
+    if not EN_WINDOWS:
+        return os.path.join(os.environ.get("ULTRON_DATOS", ""), "datos", "enlace.json")
+    return os.path.join(carpeta_usuario("perfil") or "", "AppData", "Local", "Ultron", "datos", "enlace.json")
+
+
 class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # necesario para WebSocket
 
@@ -1989,6 +1997,8 @@ class Manejador(BaseHTTPRequestHandler):
             return self._websocket()
         if ruta == "/video":
             return self._video()
+        if ruta.startswith("/ultron/"):
+            return self._ultron(ruta)
         if ruta in ("/", "/index.html"):
             self._responder(200, PAGINA, "text/html")
         else:
@@ -1996,6 +2006,8 @@ class Manejador(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ruta = urlparse(self.path).path
+        if ruta.startswith("/ultron/api/"):
+            return self._ultron(ruta)
         if ruta not in ("/orden", "/pantalla", "/mostrar-clave"):
             return self._responder(404, b"{}")
         try:
@@ -2020,6 +2032,56 @@ class Manejador(BaseHTTPRequestHandler):
         except Exception as e:
             return self._responder(400, json.dumps({"error": str(e)}).encode())
         self._responder(200, json.dumps(res).encode())
+
+    # ---- Ultron: es otro programa que solo acepta conexiones de este PC. Aqui se comprueba
+    # la clave del movil y se le pasa la peticion, marcada como venida del movil. ----
+    def _ultron(self, ruta):
+        ruta = ruta[len("/ultron"):]
+        if ruta != "/" and not clave_correcta(self.client_address[0], self.headers.get("X-Clave")):
+            self.close_connection = True
+            return self._responder(403, b'{"error":"clave"}')
+        try:
+            largo = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            largo = -1
+        if not 0 <= largo <= 300000:
+            self.close_connection = True
+            return self._responder(413, b'{"error":"datos"}')
+        cuerpo = self.rfile.read(largo) if largo else None
+        con = None
+        try:
+            with open(archivo_ultron(), encoding="utf-8") as f:
+                enlace = json.load(f)
+            con = http.client.HTTPConnection("127.0.0.1", int(enlace["puerto"]), timeout=60)
+            con.request(self.command, ruta, cuerpo, {"Authorization": "Bearer " + enlace["llave"], "X-Ultron-Origen": "movil"})
+            r = con.getresponse()
+            tipo = r.getheader("Content-Type", "application/json").split(";")[0]
+            if tipo != "text/event-stream":
+                datos = r.read()
+                if r.status == 403 and b'"llave"' in datos:
+                    raise OSError("Ultron esta arrancando")     # aun no ha escrito su llave nueva
+                return self._responder(r.status, datos, tipo)
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            if con:
+                con.close()
+            return self._responder(503, "{\"error\":\"Ultron no est\u00e1 en marcha en el ordenador\"}".encode("utf-8"))
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while True:
+                trozo = r.read1(65536)
+                if not trozo:
+                    break
+                self.wfile.write(trozo)
+                self.wfile.flush()
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            con.close()
 
     # ---- WebSocket: conexion continua para que el raton vaya fluido ----
     def _ws_enviar(self, obj):

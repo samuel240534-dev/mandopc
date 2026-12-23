@@ -132,8 +132,9 @@
   #pedirClave input { font-size: 24px; padding: 12px; border-radius: 10px; border: 1px solid var(--borde);
     background: var(--sup); color: var(--texto); text-align: center; }
   /* ---- Ajustes ---- */
-  #abrirAjustes { flex: none; width: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
-  #abrirAjustes svg, .hojaCab button svg, .fila-orden svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #cajaUltron, #cajaUltron iframe { flex: 1; display: flex; width: 100%; border: 0; min-height: 0; background: #07060b; }
+  #abrirUltron, #abrirAjustes { flex: none; width: 44px; border: 0; background: transparent; color: var(--suave); display: flex; align-items: center; justify-content: center; }
+  #abrirUltron svg, #abrirAjustes svg, .hojaCab button svg, .fila-orden svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .hoja { position: fixed; inset: 0; z-index: 8; background: var(--fondo); display: flex; flex-direction: column; }
   .hoja[hidden] { display: none; }
   .hojaCab { display: flex; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--bordeSuave); }
@@ -366,12 +367,18 @@ button.brilla, button.b:active { background-image: none !important; }
   <button class="pestana activa" data-v="raton">Ratón</button>
   <button class="pestana" data-v="teclado">Teclado</button>
   <button class="pestana" data-v="atajos">Atajos</button>
+  <button id="abrirUltron" aria-label="Ultron"></button>
   <button id="abrirAjustes" aria-label="Ajustes"></button>
 </header>
 
 <div id="ajustes" class="hoja" hidden>
   <div class="hojaCab"><h2>Ajustes</h2><button id="cerrarAjustes" aria-label="Cerrar"></button></div>
   <div class="hojaCuerpo" id="ajustesCuerpo"></div>
+</div>
+
+<div id="hojaUltron" class="hoja" hidden>
+  <div class="hojaCab"><h2></h2><button id="cerrarUltron" aria-label="Cerrar Ultron"></button></div>
+  <div id="cajaUltron"></div>
 </div>
 
 <div id="hojaArchivos" class="hoja" hidden>
@@ -524,7 +531,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 24;
+const VERSION_PAGINA = 25;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -2178,6 +2185,28 @@ $("irInicio").innerHTML = svg("inicio");
 $("irInicio").onclick = () => { vibrar(); if (history.state && history.state.mando) history.back(); else mostrarInicio(); };
 $("ajustesInicio").innerHTML = svg("engranaje");
 $("ajustesInicio").onclick = $("abrirAjustes").onclick;
+
+// ---- Ultron: su pantalla la sirve el PC; aquí solo se abre y se le presta el dictado del móvil ----
+$("abrirUltron").innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3"/></svg>';
+$("cerrarUltron").innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+let ultronVentana = null, dictandoUltron = false;
+$("abrirUltron").onclick = () => {
+  vibrar();
+  if (via === "bt") return toast("Ultron necesita que el móvil esté en el Wi-Fi de casa");
+  const f = document.createElement("iframe"); f.title = "Ultron"; f.src = base + "/ultron/#k=" + encodeURIComponent(clave);
+  $("cajaUltron").replaceChildren(f); ultronVentana = f.contentWindow; $("hojaUltron").hidden = false;
+};
+$("cerrarUltron").onclick = () => { vibrar(); $("hojaUltron").hidden = true; $("cajaUltron").replaceChildren(); ultronVentana = null; dictandoUltron = false; };
+const dictadoTeclado = window.__dictado;
+window.__dictado = (t) => {
+  if (!dictandoUltron) return dictadoTeclado(t);
+  dictandoUltron = false;
+  if (t && ultronVentana) ultronVentana.postMessage({ ultronDictado: t }, "*"); else if (!t) toast("No te he entendido. Prueba otra vez");
+};
+addEventListener("message", (e) => {
+  if (!ultronVentana || e.source !== ultronVentana || !e.data || e.data.ultron !== "dictar") return;
+  if (appPuede("dictar")) { dictandoUltron = true; APPN.dictar(); } else toast("Para hablar desde el móvil usa la app Mando PC");
+});
 
 // ---- Lista de ordenadores ----
 const ESTADO_PC = {};        // id -> "si" | "no" | "clave" | undefined (comprobando)
