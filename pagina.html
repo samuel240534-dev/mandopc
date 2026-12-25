@@ -316,6 +316,12 @@ button.brilla, button.b:active { background-image: none !important; }
     background: var(--acento); box-shadow: 0 0 8px var(--acento), 0 0 2px #fff; transform: translateX(-50%); transition: width .25s ease; }
   .pestana.activa::after { width: 38%; }
   .pestana.activa { color: #fff !important; text-shadow: 0 0 10px color-mix(in srgb, var(--acento) 60%, transparent); }
+  /* Tarjeta con la última vista de la pantalla del ordenador */
+  .icoPC.conVista { width: 88px; height: 56px; padding: 3px; border: 1px solid var(--bordeSuave); }
+  .icoPC.conVista img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block;
+    filter: grayscale(1) brightness(.55); transition: filter .4s; }
+  .encendido .icoPC.conVista { border-color: var(--borde); filter: none; box-shadow: 0 0 10px var(--borde) !important; }
+  .encendido .icoPC.conVista img { filter: none; }
 </style>
 </head>
 <body>
@@ -537,7 +543,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 26;
+const VERSION_PAGINA = 27;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -2139,7 +2145,19 @@ function enInicio(si) {
   $("pedirClave").style.display = "none";
   ["arriba", "cabecera", "principal"].forEach((id) => ($(id).style.display = si ? "none" : ""));
 }
+// Última vista de cada ordenador: una foto pequeña de su pantalla para la tarjeta de "Mis ordenadores"
+function guardarVista(pc) {
+  if (!pc || !img.naturalWidth) return;
+  try {
+    const c = document.createElement("canvas");
+    c.width = 200; c.height = Math.round(200 * img.naturalHeight / img.naturalWidth);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    localStorage.setItem("vista_" + pc.id, c.toDataURL("image/jpeg", 0.6));
+  } catch (e) { }
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden && pcActual) guardarVista(pcActual); });
 function mostrarInicio() {
+  guardarVista(pcActual);
   gen++; clave = ""; pcActual = null; base = ""; via = "ip"; BT.ws = null;
   if (BTN) BTN.cerrar();
   if (ws) { try { ws.close(); } catch (e) {} } ws = null; wsListo = false;
@@ -2229,6 +2247,11 @@ function pintarInicio() {
     const t = document.createElement("div"); t.className = "tarjetaPC" + (est === "si" ? " encendido" : "");
     const b = document.createElement("button"); b.className = "entrarPC";
     b.innerHTML = '<span class="icoPC">' + svg("monitor") + '</span><span class="datosPC"><b></b><small></small><em></em></span>';
+    const vista = localStorage.getItem("vista_" + pc.id);
+    if (vista && vista.startsWith("data:image/")) {
+      const ico = b.querySelector(".icoPC"); ico.classList.add("conVista"); ico.innerHTML = "";
+      const im = document.createElement("img"); im.src = vista; im.alt = ""; ico.appendChild(im);
+    }
     b.querySelector("b").textContent = pc.nombre;
     b.querySelector("small").textContent = [pc.host, pc.bt ? "Bluetooth" : ""].filter(Boolean).join(" · ") || "Este ordenador";
     b.querySelector("em").innerHTML = '<i class="led"></i>' +
