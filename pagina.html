@@ -543,7 +543,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 27;
+const VERSION_PAGINA = 28;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1066,8 +1066,11 @@ function pintarProgramas(lista) {
   cont.children[0].after(centro);
 }
 let ultimaLista = "";
+let ultimoToqueRaton = 0;
 async function cargarProgramas() {
   if (!clave || document.hidden) return;
+  if (!$("v-raton").classList.contains("activa")) return;                 // solo se ve en la pestaña Ratón
+  if (toque || performance.now() - ultimoToqueRaton < 1200) return;       // moviendo el ratón: que el PC no se distraiga
   const r = await orden({ a: "programas" });
   if (r && r.programas) {
     discordAbierto = !!r.discord; discordMudo = !!r.silenciado; discordSordo = !!r.sordo;
@@ -1188,8 +1191,9 @@ function conectarWs() {
 
 // ---- Envío de movimientos: uno por fotograma (60 por segundo) ----
 let pendX = 0, pendY = 0, pendRueda = 0, enviando = false, cuadroPedido = false;
+function wsAbriendo() { return ws && ws.readyState === 0 && performance.now() - t0Conexion < 4000; }
 function vaciar() {
-  if (wsListo) {
+  if (wsListo || wsAbriendo()) {
     if (!cuadroPedido) { cuadroPedido = true; requestAnimationFrame(vaciarWs); }
     return;
   }
@@ -1198,8 +1202,11 @@ function vaciar() {
 function vaciarWs() {
   cuadroPedido = false;
   const dx = Math.round(pendX), dy = Math.round(pendY), d = Math.round(pendRueda);
+  if (!wsListo) {
+    if (wsAbriendo()) { if (!cuadroPedido) { cuadroPedido = true; setTimeout(vaciarWs, 30); } return; }   // aún abriendo: esperar
+    return vaciarHttp();
+  }
   pendX -= dx; pendY -= dy; pendRueda -= d;
-  if (!wsListo) return vaciarHttp();
   if (dx || dy) {
     seq++;
     sinConfirmar.push({ s: seq, dx, dy });
@@ -1247,6 +1254,7 @@ panel.addEventListener("touchstart", (e) => {
 }, { passive: false });
 
 panel.addEventListener("touchmove", (e) => {
+  ultimoToqueRaton = performance.now();
   e.preventDefault();
   if (!toque) return;
   const t = e.touches[0];
@@ -2181,6 +2189,8 @@ async function conectarA(pc) {
   enInicio(false);
   if (!history.state || !history.state.mando) history.pushState({ mando: 1 }, "");   // el botón Atrás del móvil vuelve al inicio
   if (!clave) return pedirClave();
+  t0Conexion = performance.now();
+  if (pc.host) conectarWs();                // la conexión rápida del ratón se abre ya, sin esperar al ping
   // Si el PC está en el mismo Wi-Fi, mejor por Wi-Fi: la imagen va en directo y mucho más fluida.
   // El Bluetooth queda para cuando no hay Wi-Fi.
   let porWifi = false;
@@ -2202,8 +2212,16 @@ async function conectarA(pc) {
       return;
     } else estado.textContent = "Bluetooth no disponible, conectando por IP…";
   }
-  orden({ a: "ping" }); cargarDatos(); cargarProgramas(); conectarWs();
+  if (via === "bt") {                       // va por Bluetooth: cerrar la del Wi-Fi que se abrió por si acaso
+    if (ws && ws.onclose) { ws.onclose = null; try { ws.close(); } catch (e) {} }
+    ws = null; wsListo = false; conectarWs();
+  } else if (!ws) conectarWs();
+  orden({ a: "ping" });
+  // Lo que no corre prisa, un poco después: así el PC está libre para el ratón los primeros segundos
+  setTimeout(() => { if (g === gen) cargarDatos(); }, 600);
+  setTimeout(() => { if (g === gen) cargarProgramas(); }, 1500);
 }
+let t0Conexion = 0;
 addEventListener("popstate", () => { if (!document.body.classList.contains("enInicio")) mostrarInicio(); });
 $("irInicio").innerHTML = svg("inicio");
 $("irInicio").onclick = () => { vibrar(); if (history.state && history.state.mando) history.back(); else mostrarInicio(); };

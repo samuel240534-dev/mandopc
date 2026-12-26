@@ -308,6 +308,10 @@ if EN_WINDOWS:
         return buf.value.lower()
 
     def seguir_escritorio():
+        ahora = time.monotonic()
+        if ahora - getattr(_hilo, "visto", 0.0) < 0.3:       # no hace falta mirarlo 60 veces por segundo
+            return
+        _hilo.visto = ahora
         nuevo = user32.OpenInputDesktop(0, False, 0x10000000)  # sin permiso (usuario normal) no hace nada
         if not nuevo:
             return
@@ -1967,6 +1971,13 @@ def archivo_ultron():
 class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # necesario para WebSocket
 
+    def setup(self):
+        super().setup()
+        try:   # sin esto Windows junta los mensajes pequenos (el raton) y los retrasa
+            self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
     def _permitir_otros(self):
         # El movil puede tener guardados varios ordenadores y hablar con todos desde la misma pagina.
         # La clave sigue siendo obligatoria en cada orden.
@@ -2276,6 +2287,15 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 def main():
+    sys.setswitchinterval(0.001)      # el hilo del raton entra antes aunque la imagen se este preparando
+    if os.name == "nt":
+        try:                          # prioridad "por encima de lo normal": el raton no se frena si el PC va cargado
+            k32 = ctypes.WinDLL("kernel32")
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+            k32.SetPriorityClass(k32.GetCurrentProcess(), 0x8000)
+        except Exception:
+            pass
     ip = IP
     print()
     print("  ============================================")
