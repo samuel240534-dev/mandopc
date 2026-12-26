@@ -543,7 +543,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 29;
+const VERSION_PAGINA = 30;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -875,6 +875,7 @@ async function cargarDatos() {
     if (r.canal) pcActual.btCanal = r.canal;
     if (r.bt && !pcActual.bt && !/^[0:]+$/.test(r.bt)) { pcActual.bt = r.bt; pcActual.btNombre = r.nombre || ""; }
     if (r.nombre && pcActual.nombre === "Mi ordenador") pcActual.nombre = r.nombre;
+    aprenderCifrado(pcActual, r);           // la próxima vez irá cifrado
     guardarPCS(); ponerConectado();
   }
   if (r && r.mac && /^[0-9a-f]{2}([-:][0-9a-f]{2}){5}$/i.test(r.mac)) $("datosEncender").innerHTML =
@@ -1177,9 +1178,9 @@ function conectarWs() {
     return;
   }
   if (typeof WebSocket === "undefined") return;
-  const g = gen, host = (pcActual && pcActual.host) || location.host;
+  const g = gen, host = (pcActual && pcActual.host) ? hostDe(pcActual) : location.host;
   let w;
-  try { w = new WebSocket("ws://" + host + "/ws"); } catch (e) { return; }
+  try { w = new WebSocket((usaTls(pcActual) ? "wss://" : "ws://") + host + "/ws"); } catch (e) { return; }
   ws = w;
   w.onopen = () => { if (g !== gen) return w.close(); wsListo = true; w.send(JSON.stringify({ a: "ping", k: clave })); };
   w.onclose = () => { if (g !== gen) return; wsListo = false; sinConfirmar = []; setTimeout(() => { if (g === gen) conectarWs(); }, 1500); };
@@ -1879,9 +1880,9 @@ function ponerImagen(url, c) {
 }
 const sinVideo = {};                         // ordenadores que no lo tienen (versión antigua): se usa el modo de antes
 async function verEnDirecto(g) {
-  const host = (pcActual && pcActual.host) || location.host;
+  const host = (pcActual && pcActual.host) ? hostDe(pcActual) : location.host;
   let w;
-  try { w = new WebSocket("ws://" + host + "/video"); } catch (e) { return false; }
+  try { w = new WebSocket((usaTls(pcActual) ? "wss://" : "ws://") + host + "/video"); } catch (e) { return false; }
   w.binaryType = "arraybuffer";
   let recibidas = 0, vivo = true, abierto = false, cola = Promise.resolve();
   const medida = () => ({ w: Math.round(Math.min(1920, visor.clientWidth * Math.min(devicePixelRatio, 2) * zoom * AJ.calidad)),
@@ -2126,14 +2127,27 @@ Object.assign(ICONO, {
 const PUERTO_DEF = 8765;
 let PCS = [];
 try { PCS = JSON.parse(localStorage.getItem("pcs") || "[]"); } catch (e) { PCS = []; }
-const guardarPCS = () => localStorage.setItem("pcs", JSON.stringify(PCS));
+const guardarPCS = () => localStorage.setItem("pcs", JSON.stringify(PCS, (k, v) => (k[0] === "_" ? undefined : v)));   // lo que empieza por _ es solo de esta vez
 const servidoPorPC = location.protocol === "http:" && !!location.host;
 function limpiarHost(t) {
   t = (t || "").trim().replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
   if (t && !/:\d+$/.test(t)) t += ":" + PUERTO_DEF;
   return t;
 }
-function baseDe(pc) { return !pc.host || (servidoPorPC && pc.host === location.host) ? "" : "http://" + pc.host; }
+// Conexión cifrada (HTTPS/WSS) con el PC si los dos la tienen; si falla, la de siempre
+function usaTls(pc) { return !!(pc && pc.host && pc.tls && pc.huella && !pc._sinTls && APPX && APPX.confiarHuella); }
+function hostDe(pc) { return usaTls(pc) ? pc.host.replace(/:\d+$/, "") + ":" + pc.tls : pc.host; }
+function baseDe(pc) {
+  if (!pc.host || (servidoPorPC && pc.host === location.host && !usaTls(pc))) return "";
+  return (usaTls(pc) ? "https://" : "http://") + hostDe(pc);
+}
+function aprenderCifrado(pc, d) {          // d = respuesta del PC (info o búsqueda) con su puerto cifrado y su huella
+  if (!pc || !d || !d.tls || !/^[0-9a-f]{64}$/.test(d.huella || "") || !APPX || !APPX.confiarHuella) return false;
+  if (pc.tls === d.tls && pc.huella === d.huella) return false;
+  APPX.confiarHuella(d.huella);
+  pc.tls = d.tls; pc.huella = d.huella; delete pc._sinTls;
+  return true;
+}
 
 // Si se abrió la página desde un ordenador (con o sin clave en el enlace), guardarlo en la lista
 (function () {
@@ -2200,6 +2214,14 @@ async function conectarA(pc) {
     try { porWifi = (await fetch(baseDe(pc) + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: clave }), signal: ctl.signal })).ok; } catch (e) {}
     clearTimeout(tope);
     if (g !== gen) return;
+    if (!porWifi && usaTls(pc)) {           // la cifrada no va (app o PC antiguos): probar la de siempre
+      pc._sinTls = true; base = baseDe(pc);
+      if (ws && ws.onclose) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; wsListo = false; }
+      const ctl2 = new AbortController(), tope2 = setTimeout(() => ctl2.abort(), 1500);
+      try { porWifi = (await fetch(base + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: clave }), signal: ctl2.signal })).ok; } catch (e) {}
+      clearTimeout(tope2);
+      if (g !== gen) return;
+    }
   }
   if (BTN && pc.bt && !porWifi) {           // sin Wi-Fi: Bluetooth; si no está cerca, la IP
     estado.textContent = "Buscando " + pc.nombre + " por Bluetooth…";
@@ -2321,6 +2343,7 @@ window.__encontrados = (lista) => {
     if (f.bt && !/^[0:]+$/.test(f.bt) && !p.bt) { p.bt = f.bt; p.btNombre = f.nombre; cambio = true; }
     if (f.mac && !p.mac) { p.mac = f.mac; cambio = true; }
     if (f.clave && !p.clave) { p.clave = f.clave; cambio = true; }
+    if (aprenderCifrado(p, f)) cambio = true;
   }
   if (cambio) { guardarPCS(); comprobarTodos(); }
   if (document.body.classList.contains("enInicio")) pintarInicio();
@@ -2329,6 +2352,7 @@ function buscarPCs() { if (APPX && APPX.buscar && !document.hidden) APPX.buscar(
 function anadirEncontrado(f) {
   const pc = { id: Date.now(), nombre: f.nombre, host: f.ip + ":" + (f.puerto || PUERTO_DEF), clave: f.clave || "",
     bt: f.bt && !/^[0:]+$/.test(f.bt) ? f.bt : "", btNombre: f.nombre, mac: f.mac || "", btCanal: f.canal || 0 };
+  aprenderCifrado(pc, f);
   PCS.push(pc); guardarPCS();
   conectarA(pc);                           // sin clave, la propia conexión te la pide
   if (pc.clave) orden({ a: "recibida" });  // el PC deja de dar la clave a otros móviles
@@ -2341,7 +2365,15 @@ async function comprobar(pc) {
   try {
     const r = await fetch(baseDe(pc) + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: pc.clave || "" }), signal: ctl.signal });
     est = r.status === 403 ? "clave" : r.ok ? "si" : "no";
-  } catch (e) {}
+  } catch (e) {
+    if (usaTls(pc) && !ctl.signal.aborted) {   // la cifrada no contesta pero quizá la de siempre sí
+      pc._sinTls = true;
+      try {
+        const r = await fetch(baseDe(pc) + "/orden", { method: "POST", body: JSON.stringify({ a: "ping", k: pc.clave || "" }), signal: ctl.signal });
+        est = r.status === 403 ? "clave" : r.ok ? "si" : "no";
+      } catch (e2) {}
+    }
+  }
   clearTimeout(tope);
   if (g !== gen) return;
   if (ESTADO_PC[pc.id] !== est) { ESTADO_PC[pc.id] = est; pintarInicio(); }

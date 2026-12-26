@@ -1424,7 +1424,8 @@ def ejecutar(orden):
         energia(a)
     elif a == "info":
         return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
-                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1, "app": _app["v"]}
+                "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1, "app": _app["v"],
+                "tls": PUERTO_TLS if TLS["ctx"] else 0, "huella": TLS["huella"]}
     elif a == "recibida":
         # El movil ya tiene la clave (la recibio al buscar): dejar de darla a otros
         _marcar_clave_entregada()
@@ -1954,6 +1955,8 @@ def arrancar_busqueda():
                 continue
             r = {"mandopc": 1, "nombre": socket.gethostname(), "ip": ip_local(), "puerto": PUERTO,
                  "bt": BT_DIR, "canal": BT_CANAL, "mac": MAC}
+            if TLS["ctx"]:
+                r["tls"], r["huella"] = PUERTO_TLS, TLS["huella"]
             if not os.path.exists(ARCHIVO_ENTREGADA):
                 r["clave"] = CLAVE
             try:
@@ -1972,6 +1975,151 @@ def archivo_ultron():
     return os.path.join(carpeta_usuario("perfil") or "", "AppData", "Local", "Ultron", "datos", "enlace.json")
 
 
+# ---------------------------------------------------------------------
+#  Cifrado (HTTPS/WSS): el PC se crea su propio certificado la primera vez,
+#  sin instalar nada (RSA y X.509 hechos aqui mismo con la libreria de Python).
+#  El movil solo se fia de la "huella" de este certificado (la aprende al encontrar el PC).
+# ---------------------------------------------------------------------
+def _primo_probable(n, rondas=40):
+    if n < 2:
+        return False
+    for p in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
+        if n % p == 0:
+            return n == p
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d, s = d // 2, s + 1
+    for _ in range(rondas):
+        a = secrets.randbelow(n - 3) + 2
+        x = pow(a, d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(s - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _primo(bits):
+    while True:
+        n = secrets.randbits(bits) | (1 << (bits - 1)) | (1 << (bits - 2)) | 1
+        if _primo_probable(n):
+            return n
+
+
+def _der(etiqueta, contenido):
+    n = len(contenido)
+    if n < 0x80:
+        largo = bytes([n])
+    else:
+        b = n.to_bytes((n.bit_length() + 7) // 8, "big")
+        largo = bytes([0x80 | len(b)]) + b
+    return bytes([etiqueta]) + largo + contenido
+
+
+def _entero(n):
+    b = n.to_bytes(max(1, (n.bit_length() + 8) // 8), "big")
+    return _der(0x02, b)
+
+
+def _sec(*partes):
+    return _der(0x30, b"".join(partes))
+
+
+def _oid(texto):
+    nums = [int(x) for x in texto.split(".")]
+    out = bytes([40 * nums[0] + nums[1]])
+    for n in nums[2:]:
+        trozo = [n & 0x7F]
+        n >>= 7
+        while n:
+            trozo.insert(0, 0x80 | (n & 0x7F))
+            n >>= 7
+        out += bytes(trozo)
+    return _der(0x06, out)
+
+
+def _pem(tipo, der):
+    b = base64.b64encode(der).decode()
+    return "-----BEGIN %s-----\n%s\n-----END %s-----\n" % (tipo, "\n".join(b[i:i + 64] for i in range(0, len(b), 64)), tipo)
+
+
+def crear_certificado(nombre="Mando PC"):
+    """Devuelve (cert_pem, llave_pem). RSA 2048, valido 20 anos, firmado por si mismo."""
+    e = 65537
+    while True:
+        p, q = _primo(1024), _primo(1024)
+        fi = (p - 1) * (q - 1)
+        if p != q and fi % e:
+            break
+    n = p * q
+    d = pow(e, -1, fi)
+    llave = _sec(_entero(0), _entero(n), _entero(e), _entero(d), _entero(p), _entero(q),
+                 _entero(d % (p - 1)), _entero(d % (q - 1)), _entero(pow(q, -1, p)))
+    rsa_alg = _sec(_oid("1.2.840.113549.1.1.1"), _der(0x05, b""))
+    firma_alg = _sec(_oid("1.2.840.113549.1.1.11"), _der(0x05, b""))    # sha256WithRSA
+    publica = _sec(rsa_alg, _der(0x03, b"\0" + _sec(_entero(n), _entero(e))))
+    cn = _sec(_der(0x31, _sec(_oid("2.5.4.3"), _der(0x0C, nombre.encode()))))
+    ahora = time.gmtime(time.time() - 86400)
+    fin = time.gmtime(time.time() + 20 * 365 * 86400)
+    def fecha(t):
+        return _der(0x17, time.strftime("%y%m%d%H%M%SZ", t).encode())     # UTCTime (hasta 2049)
+    tbs = _sec(_der(0xA0, _entero(2)), _entero(secrets.randbits(63) + 1), firma_alg, cn,
+               _sec(fecha(ahora), fecha(fin)), cn, publica)
+    resumen = hashlib.sha256(tbs).digest()
+    info = _sec(_sec(_oid("2.16.840.1.101.3.4.2.1"), _der(0x05, b"")), _der(0x04, resumen))
+    k = (n.bit_length() + 7) // 8
+    bloque = b"\x00\x01" + b"\xff" * (k - len(info) - 3) + b"\x00" + info
+    firma = pow(int.from_bytes(bloque, "big"), d, n).to_bytes(k, "big")
+    cert = _sec(tbs, firma_alg, _der(0x03, b"\0" + firma))
+    return _pem("CERTIFICATE", cert), _pem("RSA PRIVATE KEY", llave)
+
+
+PUERTO_TLS = 8767
+ARCHIVO_CERT = os.path.join(CARPETA, "cifrado_cert.pem")
+ARCHIVO_LLAVE = os.path.join(CARPETA, "cifrado_llave.pem")
+TLS = {"ctx": None, "huella": ""}
+
+
+def preparar_cifrado():
+    """Crea (la primera vez) y carga el certificado. Si algo falla, todo sigue sin cifrar como antes."""
+    import ssl
+    try:
+        if not (os.path.exists(ARCHIVO_CERT) and os.path.exists(ARCHIVO_LLAVE)):
+            cert, llave = crear_certificado(socket.gethostname()[:40] or "Mando PC")
+            with open(ARCHIVO_LLAVE, "w", encoding="ascii") as f:
+                f.write(llave)
+            with open(ARCHIVO_CERT, "w", encoding="ascii") as f:
+                f.write(cert)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(ARCHIVO_CERT, ARCHIVO_LLAVE)
+        with open(ARCHIVO_CERT, encoding="ascii") as f:
+            der = ssl.PEM_cert_to_DER_cert(f.read())
+        TLS["huella"] = hashlib.sha256(der).hexdigest()
+        TLS["ctx"] = ctx
+        return "activado"
+    except Exception as e:
+        TLS["ctx"] = None
+        return "no disponible (%s)" % e
+
+
+def arrancar_cifrado():
+    if not TLS["ctx"]:
+        return
+    try:
+        srv = ThreadingHTTPServer(("0.0.0.0", PUERTO_TLS), Manejador)
+        # El saludo cifrado se hace en el hilo de cada conexion (Manejador.setup), no aqui
+        srv.socket = TLS["ctx"].wrap_socket(srv.socket, server_side=True, do_handshake_on_connect=False)
+    except OSError as e:
+        print("   Cifrado: no se pudo abrir el puerto", PUERTO_TLS, e)
+        return
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
 def red_de_confianza(ip):
     try:
         d = ipaddress.ip_address(ip)
@@ -1986,6 +2134,14 @@ class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # necesario para WebSocket
 
     def setup(self):
+        self._roto = False
+        if hasattr(self.request, "do_handshake"):        # conexion cifrada: saludo aqui, con tiempo limite
+            try:
+                self.request.settimeout(10)
+                self.request.do_handshake()
+                self.request.settimeout(None)
+            except OSError:                              # (ssl.SSLError tambien es OSError)
+                self._roto = True
         super().setup()
         try:   # sin esto Windows junta los mensajes pequenos (el raton) y los retrasa
             self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -1995,7 +2151,7 @@ class Manejador(BaseHTTPRequestHandler):
     def handle(self):
         # Solo se atiende a la red de casa, a Tailscale y a este PC: si algun dia el router
         # abriera el puerto a Internet, desde fuera no se podria ni intentar.
-        if not red_de_confianza(self.client_address[0]):
+        if self._roto or not red_de_confianza(self.client_address[0]):
             self.close_connection = True
             return
         super().handle()
@@ -2343,6 +2499,8 @@ def main():
     print()
     threading.Thread(target=vigilar_red, daemon=True).start()
     threading.Thread(target=vigilar_app, daemon=True).start()
+    print("   Cifrado:", preparar_cifrado())
+    arrancar_cifrado()
     servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Manejador)
     try:
         servidor.serve_forever()
