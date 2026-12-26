@@ -164,6 +164,7 @@
   body.grande button.ico svg { width: 32px; height: 32px; }
   body.grande button.ico span { font-size: 13px; }
   body.grande .grupo { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .masUsados .b { border-color: var(--bordeSuave); box-shadow: var(--brillo), inset 0 0 14px var(--brilloIn); }   /* tus favoritos, un pelín más encendidos */
   body.grande #botones { height: 66px; }
   body.grande .pestana { font-size: 17px; padding: 13px 2px; }
   /* ---- Inicio: elegir ordenador ---- */
@@ -467,6 +468,7 @@ button.brilla, button.b:active { background-image: none !important; }
       <h3>Mis botones <span class="pista">· mantén pulsado para borrar</span></h3>
       <div class="grupo" id="misBotones"></div>
       <input type="file" id="elegirArchivos" multiple hidden>
+      <div id="masUsados"></div>
       <div id="iconos"></div>
       <h3 id="tituloSensib">Sensibilidad del ratón</h3>
       <div class="sensib" id="sensib">
@@ -543,7 +545,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 30;
+const VERSION_PAGINA = 31;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -779,6 +781,7 @@ document.querySelectorAll(".pestana").forEach((p) => {
     document.querySelectorAll(".pestana").forEach((x) => x.classList.toggle("activa", x === p));
     document.querySelectorAll(".vista").forEach((v) => v.classList.toggle("activa", v.id === "v-" + p.dataset.v));
     vistaActual = p.dataset.v;
+    if (vistaActual === "atajos") pintarMasUsados();   // al entrar, no mientras tocas
   };
 });
 
@@ -796,6 +799,7 @@ function botonIcono(icono, texto, accion) {
   let armado = null;
   b.onclick = async () => {
     vibrar();
+    contarUso(accion);
     if (accion === "zoom+") return ponerZoom(zoom + 0.5);
     if (accion === "zoom-") return ponerZoom(1);
     if (accion === "sonido") {
@@ -824,6 +828,28 @@ function botonIcono(icono, texto, accion) {
   };
   return b;
 }
+// ---- "Los que más usas": arriba en Atajos, tus 4 botones más pulsados (de Atajos y Teclado) ----
+let USO = {};
+try { USO = JSON.parse(localStorage.getItem("atajosUso") || "{}") || {}; } catch (e) { USO = {}; }
+function contarUso(accion) {
+  if (/^[?!]/.test(accion) || ["sonido", "zoom+", "zoom-"].includes(accion)) return;   // ni energía ni ajustes
+  USO[accion] = (USO[accion] || 0) + 1;
+  localStorage.setItem("atajosUso", JSON.stringify(USO));
+}
+function pintarMasUsados() {
+  const vistos = new Set(), todos = [];
+  for (const [titulo, botones] of [...GRUPOS, ...GRUPOS_TECLADO])
+    for (const bt of botones) if (!vistos.has(bt[2]) && !AJ.ocultos.includes(titulo + ":" + bt[0])) { vistos.add(bt[2]); todos.push(bt); }
+  const top = todos.filter((bt) => (USO[bt[2]] || 0) >= 3)
+    .sort((a, b) => USO[b[2]] - USO[a[2]]).slice(0, 4);
+  const c = $("masUsados"); c.innerHTML = "";
+  if (top.length < 2) return;                 // hasta que uses algunos varias veces, no sale
+  const h = document.createElement("h3"); h.textContent = "Los que más usas";
+  const g = document.createElement("div"); g.className = "grupo masUsados";
+  top.forEach(([ic, tx, ac]) => g.appendChild(botonIcono(ic, tx, ac)));
+  c.append(h, g);
+}
+
 // Orden elegido en Ajustes (lista de símbolos por grupo); lo que no esté en la lista va al final
 function ordenar(titulo, botones) {
   const o = AJ.orden[titulo] || [];
@@ -1106,6 +1132,7 @@ function repintarBotones() {
   if (primero) primero.after(...sens); else $("iconos").append(...sens);   // debajo del primer grupo
 }
 repintarBotones();
+pintarMasUsados();
 
 // ---- Puntero dibujado en el móvil: se mueve al instante, sin esperar a la imagen ----
 // srv = posición real que dice el PC; sinConfirmar = movimientos enviados que el PC aún no ha confirmado
