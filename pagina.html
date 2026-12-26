@@ -543,7 +543,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 28;
+const VERSION_PAGINA = 29;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -1085,14 +1085,15 @@ cargarProgramas();
 setInterval(cargarProgramas, 3000);
 
 // ---- Velocidad del puntero y clic al tocar (fijos) ----
+const VEL_MAX = 8;                         // sensibilidad del ratón: de 1 a 8 (7 y 8, más rápidos que el antiguo máximo)
 let vel = AJ.vel;
 function pintarVel() {
   $("velPuntos").innerHTML = "";
-  for (let i = 1; i <= 6; i++) { const d = document.createElement("i"); if (i <= vel) d.className = "si"; $("velPuntos").appendChild(d); }
+  for (let i = 1; i <= VEL_MAX; i++) { const d = document.createElement("i"); if (i <= vel) d.className = "si"; $("velPuntos").appendChild(d); }
 }
 $("velMenos").innerHTML = svg("menos"); $("velMas").innerHTML = svg("mas");
 $("velMenos").onclick = () => { vibrar(); vel = AJ.vel = Math.max(1, vel - 1); guardarAJ(); pintarVel(); };
-$("velMas").onclick = () => { vibrar(); vel = AJ.vel = Math.min(6, vel + 1); guardarAJ(); pintarVel(); };
+$("velMas").onclick = () => { vibrar(); vel = AJ.vel = Math.min(VEL_MAX, vel + 1); guardarAJ(); pintarVel(); };
 pintarVel();
 // Volver a dibujar los botones de Atajos y Teclado (al cambiar el orden en Ajustes)
 function repintarBotones() {
@@ -2026,7 +2027,7 @@ function construirAjustes() {
   opcionSeg(c, "Tamaño de la letra", [[0, "Normal"], [1, "Grande"], [2, "Muy grande"]], "letra");
 
   titulo(c, "Ratón");
-  opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
+  opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
   opcionSeg(c, "Tocar el cuadro hace clic", SI_NO, "tocarClic");
   opcionSeg(c, "Botones Izq. y Dcho.", VER, "botonesClic");
   opcionSeg(c, "Dirección al desplazar", [[false, "Normal"], [true, "Invertida"]], "invertir");

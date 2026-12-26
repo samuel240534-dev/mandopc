@@ -8,6 +8,7 @@
 import base64
 import ctypes
 import hashlib
+import ipaddress
 import gzip
 import http.client
 import struct
@@ -1552,6 +1553,7 @@ def vigilar_red():
 #  sitio, se le ignora un minuto (asi no se puede probar clave tras clave).
 # ---------------------------------------------------------------------
 _fallos = {}
+_TAILSCALE = ipaddress.ip_network("100.64.0.0/10")
 _fallos_cerrojo = threading.Lock()
 
 
@@ -1569,8 +1571,10 @@ def clave_correcta(quien, k):
     with _fallos_cerrojo:
         f = _fallos.setdefault(quien, [0, ahora])
         f[0] += 1
-        if len(_fallos) > 1000:
-            _fallos.clear()
+        if len(_fallos) > 1000:          # borrar solo los mas viejos (vaciarlo entero dejaria volver a probar)
+            for viejo in sorted(_fallos, key=lambda q: _fallos[q][1])[:500]:
+                if viejo != quien:
+                    del _fallos[viejo]
     return False
 
 
@@ -1946,7 +1950,7 @@ def arrancar_busqueda():
             except OSError:
                 time.sleep(1)
                 continue
-            if not datos.startswith(b"MANDOPC?"):
+            if not datos.startswith(b"MANDOPC?") or not red_de_confianza(quien[0]):
                 continue
             r = {"mandopc": 1, "nombre": socket.gethostname(), "ip": ip_local(), "puerto": PUERTO,
                  "bt": BT_DIR, "canal": BT_CANAL, "mac": MAC}
@@ -1968,6 +1972,16 @@ def archivo_ultron():
     return os.path.join(carpeta_usuario("perfil") or "", "AppData", "Local", "Ultron", "datos", "enlace.json")
 
 
+def red_de_confianza(ip):
+    try:
+        d = ipaddress.ip_address(ip)
+        if getattr(d, "ipv4_mapped", None):
+            d = d.ipv4_mapped
+        return d.is_private or d.is_loopback or d.is_link_local or d in _TAILSCALE
+    except ValueError:
+        return False
+
+
 class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"  # necesario para WebSocket
 
@@ -1977,6 +1991,14 @@ class Manejador(BaseHTTPRequestHandler):
             self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError:
             pass
+
+    def handle(self):
+        # Solo se atiende a la red de casa, a Tailscale y a este PC: si algun dia el router
+        # abriera el puerto a Internet, desde fuera no se podria ni intentar.
+        if not red_de_confianza(self.client_address[0]):
+            self.close_connection = True
+            return
+        super().handle()
 
     def _permitir_otros(self):
         # El movil puede tener guardados varios ordenadores y hablar con todos desde la misma pagina.
