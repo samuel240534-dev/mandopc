@@ -1677,6 +1677,8 @@ def ejecutar(orden):
         return abrir_destino(orden.get("destino"))
     elif a == "estado_pc":
         return estado_pc()
+    elif a == "escribible":
+        return {"ok": True, "escribe": se_puede_escribir()}
     elif a == "ultron_estado":
         return {"ok": True, "estado": ultron_estado()}
     elif a == "ultron_apagar":

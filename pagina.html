@@ -553,7 +553,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 33;
+const VERSION_PAGINA = 34;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -947,13 +947,14 @@ function enviarRapido(datos) {
 // (se puede mantener el botón con un dedo y mover con otro para arrastrar)
 document.querySelectorAll("[data-boton]").forEach((b) => {
   const cual = b.dataset.boton;
-  let abajo = false;
-  const bajar = (e) => { e.preventDefault(); if (abajo) return; abajo = true; clicConSonido("abajo"); b.classList.add("pulsado");
+  let abajo = false, t0 = 0;
+  const bajar = (e) => { e.preventDefault(); if (abajo) return; abajo = true; t0 = Date.now(); clicConSonido("abajo"); b.classList.add("pulsado");
     if (cual === "izquierdo") { mantenido = true; arrastrePreciso = !!(srv && srv.texto); }
     enviarRapido({ a: "boton", cual, abajo: true }); };
   const subir = (e) => { e.preventDefault(); if (!abajo) return; abajo = false; b.classList.remove("pulsado"); sonarClic("arriba");
     if (cual === "izquierdo") { mantenido = false; arrastrePreciso = false; }
-    enviarRapido({ a: "boton", cual, abajo: false }); };
+    enviarRapido({ a: "boton", cual, abajo: false });
+    if (cual === "izquierdo" && AJ.tecladoSolo && Date.now() - t0 < 500) orden({ a: "escribible" }).then(tecladoSiEscribe); };
   b.addEventListener("touchstart", bajar, { passive: false });
   b.addEventListener("touchend", subir, { passive: false });
   b.addEventListener("touchcancel", subir, { passive: false });
@@ -1914,19 +1915,30 @@ function tecladoSiEscribe(r) {
     tecladoVolverA = vistaActual;
     document.querySelector('.pestana[data-v="teclado"]').click();
   }
-  caja.focus({ preventScroll: true });
-  if (APPX && APPX.abrirTeclado) APPX.abrirTeclado();      // por si el móvil no lo abre con solo enfocar
+  tecladoAbriendo = Date.now();
+  // Android solo abre (y deja abierto) el teclado si se toca el cuadro de verdad: la app lo "toca" por ti
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const q = caja.getBoundingClientRect();
+    if (APPX && APPX.tocarEn) APPX.tocarEn(q.left + q.width / 2, q.top + Math.min(q.height / 2, 24));
+    else caja.focus({ preventScroll: true });
+  }));
 }
+let tecladoAbriendo = 0, altoFoco = 0, tecladoVisto = false;
+caja.addEventListener("focus", () => { altoFoco = window.visualViewport ? visualViewport.height : 0; tecladoVisto = false; });
 function volverDelTeclado() {                // al cerrar el teclado, vuelves a donde estabas
   const v = tecladoVolverA; tecladoVolverA = null;
   if (v && vistaActual === "teclado") document.querySelector('.pestana[data-v="' + v + '"]').click();
 }
-caja.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== caja) volverDelTeclado(); }, 250));
+caja.addEventListener("blur", () => setTimeout(() => {
+  // si se cierra nada más abrirse, te quedas en Teclado (tocas el cuadro y listo) en vez de saltar de pestaña
+  if (document.activeElement !== caja && Date.now() - tecladoAbriendo > 1500) volverDelTeclado();
+}, 250));
 if (window.visualViewport) {                 // en Android, cerrar el teclado con "atrás" no siempre quita el foco
-  let alto = visualViewport.height;
   visualViewport.addEventListener("resize", () => {
-    if (visualViewport.height > alto + 120 && tecladoVolverA && document.activeElement === caja) caja.blur();
-    alto = visualViewport.height;
+    const h = visualViewport.height;
+    if (!altoFoco || document.activeElement !== caja) return;
+    if (h < altoFoco - 120) tecladoVisto = true;                       // el teclado ya ha salido
+    else if (tecladoVisto && h > altoFoco - 60 && tecladoVolverA) caja.blur();   // y se ha cerrado
   });
 }
 document.querySelectorAll(".pestana").forEach((p) => p.addEventListener("click", (e) => { if (e.isTrusted) tecladoVolverA = null; }));
