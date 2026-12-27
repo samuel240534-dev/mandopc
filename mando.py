@@ -487,6 +487,27 @@ while ($true) {
     $linea = $tarea.Result
     if ($null -eq $linea) { exit }
     $quieto.Restart()
+    if ($linea.StartsWith('foco')) {
+        # Tras un clic del movil: si lo que tiene el foco es un sitio para escribir (cuadro de texto, buscador...)
+        try {
+            $si = $false; $t = ''
+            Start-Sleep -Milliseconds 100            # que el programa mueva el foco al sitio del clic
+            for ($i = 0; $i -lt 3 -and -not $si; $i++) {
+                if ($i) { Start-Sleep -Milliseconds 80 }
+                $f = $A::FocusedElement
+                if ($null -eq $f) { continue }
+                $ct = $f.Current.ControlType; $t = $ct.ProgrammaticName
+                $vp = $null
+                try { $vp = $f.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern) } catch { }
+                if ($ct -eq [Windows.Automation.ControlType]::Edit) { $si = ($null -eq $vp) -or (-not $vp.Current.IsReadOnly) }
+                elseif ($ct -eq [Windows.Automation.ControlType]::ComboBox -or $ct -eq [Windows.Automation.ControlType]::Document) {
+                    $si = ($null -ne $vp) -and (-not $vp.Current.IsReadOnly)
+                }
+            }
+            Salir @{ ok = $true; escribe = [bool]$si; tipo = $t }
+        } catch { Salir @{ ok = $false; error = "$_" } }
+        continue
+    }
     try {
         $cmd, $hs = $linea.Split(' ')
         $h = [int64]$hs
@@ -521,10 +542,10 @@ while ($true) {
     _uia = {"p": None, "cola": None}
     _uia_cerrojo = threading.Lock()
 
-    def _discord_uia(cmd):
+    def _discord_uia(cmd, espera=12):
         import queue
-        h = ventana_discord()
-        if not h:
+        h = 0 if cmd == "foco" else ventana_discord()
+        if h is None or (not h and cmd != "foco"):
             return None
         with _uia_cerrojo:
             for _ in range(2):
@@ -550,7 +571,7 @@ while ($true) {
                 try:
                     p.stdin.write("%s %d\n" % (cmd, h))
                     p.stdin.flush()
-                    linea = _uia["cola"].get(timeout=12)
+                    linea = _uia["cola"].get(timeout=espera)
                     if linea is None:
                         raise OSError
                     return json.loads(linea)
@@ -1041,19 +1062,12 @@ if EN_WINDOWS:
         try:
             pt = wintypes.POINT()
             _u32c.GetCursorPos(ctypes.byref(pt))
-            fin = time.time() + 0.3
-            while True:
-                r, gi = _rayita_windows()
-                if r is None:
-                    for h in (gi.hwndFocus if gi else None, _u32c.WindowFromPoint(pt), _u32c.GetForegroundWindow()):
-                        r = _rayita_accesible(h) if h else None
-                        if r:
-                            break
-                if r and abs(r[1] + r[3] / 2 - pt.y) < 70:
-                    return True
-                if time.time() > fin:
-                    return False
-                time.sleep(0.06)
+            time.sleep(0.1)
+            r, gi = _rayita_windows()
+            if r and abs(r[1] + r[3] / 2 - pt.y) < 70:          # programas clasicos (Bloc de notas...)
+                return True
+            u = _discord_uia("foco", 6)                          # el resto: lo que tiene el foco
+            return bool(u and u.get("escribe"))
         except OSError:
             return False
         finally:
@@ -1630,6 +1644,8 @@ def ejecutar(orden):
     elif a in ("apagar", "reiniciar", "suspender"):
         energia(a)
     elif a == "info":
+        if EN_WINDOWS:                    # dejar listo el lector de UI Automation para el primer clic
+            threading.Thread(target=se_puede_escribir, daemon=True).start()
         return {"ok": True, "ip": IP, "mac": MAC, "puerto": PUERTO, "nombre": socket.gethostname(),
                 "bt": BT_DIR, "canal": BT_CANAL, "v": VERSION_PAGINA, "extras": 1, "app": _app["v"],
                 "tls": PUERTO_TLS if TLS["ctx"] else 0, "huella": TLS["huella"]}
