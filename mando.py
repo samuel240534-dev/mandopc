@@ -970,6 +970,183 @@ if EN_WINDOWS:
                 _userenv.DestroyEnvironmentBlock(env)
             _kx.CloseHandle(tok)
 
+    # ---- Saber si donde has hecho clic se puede escribir (para abrir solo el teclado del movil) ----
+    # Se mira la "rayita que parpadea" (cursor de escribir): primero la de Windows y, si no hay,
+    # la que anuncian los programas por accesibilidad (Chrome, Edge, Discord...). Sin PowerShell.
+    class _GUITHREADINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hwndActive", wintypes.HWND),
+                    ("hwndFocus", wintypes.HWND), ("hwndCapture", wintypes.HWND), ("hwndMenuOwner", wintypes.HWND),
+                    ("hwndMoveSize", wintypes.HWND), ("hwndCaret", wintypes.HWND), ("rcCaret", wintypes.RECT)]
+
+    class _VARIANT(ctypes.Structure):
+        _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort), ("r3", ctypes.c_ushort),
+                    ("val", ctypes.c_longlong)] + ([("val2", ctypes.c_longlong)] if ctypes.sizeof(ctypes.c_void_p) == 8 else [])
+
+    _u32c = ctypes.WinDLL("user32")
+    _u32c.GetGUIThreadInfo.argtypes = (wintypes.DWORD, ctypes.POINTER(_GUITHREADINFO))
+    _u32c.GetForegroundWindow.restype = wintypes.HWND
+    _u32c.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.c_void_p)
+    _u32c.WindowFromPoint.argtypes = (wintypes.POINT,)
+    _u32c.WindowFromPoint.restype = wintypes.HWND
+    _u32c.ClientToScreen.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.POINT))
+    _u32c.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+    _acc = {"dll": None}
+    _ACC_ESTADO = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, _VARIANT, ctypes.POINTER(_VARIANT))
+    _ACC_SITIO = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_long), ctypes.POINTER(ctypes.c_long),
+                                    ctypes.POINTER(ctypes.c_long), ctypes.POINTER(ctypes.c_long), _VARIANT)
+    _ACC_SOLTAR = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+
+    def _rayita_windows():
+        gi = _GUITHREADINFO(cbSize=ctypes.sizeof(_GUITHREADINFO))
+        tid = _u32c.GetWindowThreadProcessId(_u32c.GetForegroundWindow(), None)
+        if not tid or not _u32c.GetGUIThreadInfo(tid, ctypes.byref(gi)):
+            return None, None
+        if not gi.hwndCaret:
+            return None, gi
+        pt = wintypes.POINT(gi.rcCaret.left, gi.rcCaret.top)
+        _u32c.ClientToScreen(gi.hwndCaret, ctypes.byref(pt))
+        return (pt.x, pt.y, gi.rcCaret.right - gi.rcCaret.left, gi.rcCaret.bottom - gi.rcCaret.top), gi
+
+    def _rayita_accesible(h):
+        """(x, y, ancho, alto) de la rayita que anuncia la ventana por accesibilidad, o None si no hay o esta oculta."""
+        p = ctypes.c_void_p()
+        try:
+            if _acc["dll"] is None:
+                d = ctypes.WinDLL("oleacc")
+                d.AccessibleObjectFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+                _acc["dll"] = d
+            iid = _guid_de("618736E0-3C3D-11CF-810C-00AA00389B71")         # IAccessible
+            if _acc["dll"].AccessibleObjectFromWindow(h, 0xFFFFFFF8, ctypes.byref(iid), ctypes.byref(p)) != 0 or not p.value:
+                return None                                                  # 0xFFFFFFF8 = OBJID_CARET
+            vt = ctypes.cast(ctypes.cast(p, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+            yo, est = _VARIANT(vt=3), _VARIANT()                             # VT_I4, CHILDID_SELF
+            if _ACC_ESTADO(vt[14])(p, yo, ctypes.byref(est)) == 0 and est.vt == 3 and est.val & 0x8000:
+                return None                                                  # STATE_SYSTEM_INVISIBLE
+            x, y, w, hh = ctypes.c_long(), ctypes.c_long(), ctypes.c_long(), ctypes.c_long()
+            if _ACC_SITIO(vt[22])(p, ctypes.byref(x), ctypes.byref(y), ctypes.byref(w), ctypes.byref(hh), yo) != 0 or hh.value <= 0:
+                return None
+            return (x.value, y.value, w.value, hh.value)
+        except (OSError, ValueError):
+            return None
+        finally:
+            if p.value:
+                try:
+                    _ACC_SOLTAR(ctypes.cast(ctypes.cast(p, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))[2])(p)
+                except OSError:
+                    pass
+
+    def se_puede_escribir():
+        """Justo despues de un clic: si aparece la rayita de escribir cerca del puntero (hasta 0,3 s)."""
+        com = ole32.CoInitializeEx(None, 0)
+        try:
+            pt = wintypes.POINT()
+            _u32c.GetCursorPos(ctypes.byref(pt))
+            fin = time.time() + 0.3
+            while True:
+                r, gi = _rayita_windows()
+                if r is None:
+                    for h in (gi.hwndFocus if gi else None, _u32c.WindowFromPoint(pt), _u32c.GetForegroundWindow()):
+                        r = _rayita_accesible(h) if h else None
+                        if r:
+                            break
+                if r and abs(r[1] + r[3] / 2 - pt.y) < 70:
+                    return True
+                if time.time() > fin:
+                    return False
+                time.sleep(0.06)
+        except OSError:
+            return False
+        finally:
+            if com in (0, 1):
+                ole32.CoUninitialize()
+
+    def lanzar_como_usuario(exe, args, carpeta):
+        """Arranca un programa como el usuario (no como SYSTEM), sin ventana."""
+        tok = _token_usuario()
+        if not tok:
+            subprocess.Popen([exe] + args, cwd=carpeta, close_fds=True, creationflags=0x08000000)
+            return True
+        env = ctypes.c_void_p()
+        try:
+            _userenv.CreateEnvironmentBlock(ctypes.byref(env), tok, False)
+            si = _STARTUPINFO()
+            si.cb = ctypes.sizeof(si)
+            si.lpDesktop = "winsta0\\default"
+            pi = _PROCINFO()
+            linea = subprocess.list2cmdline([exe] + args)
+            ok = _adv32.CreateProcessAsUserW(tok, exe, ctypes.create_unicode_buffer(linea), None, None, False,
+                                             0x400 | 0x08000000, env, carpeta, ctypes.byref(si), ctypes.byref(pi))
+            if ok:
+                _kx.CloseHandle(pi.hThread)
+                _kx.CloseHandle(pi.hProcess)
+            return bool(ok)
+        finally:
+            if env:
+                _userenv.DestroyEnvironmentBlock(env)
+            _kx.CloseHandle(tok)
+
+    # Procesos: ruta del programa y su linea de ordenes (sin PowerShell ni WMI, rapido)
+    _k32p = ctypes.WinDLL("kernel32")
+    _k32p.K32EnumProcesses.argtypes = (ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _k32p.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _k32p.OpenProcess.restype = wintypes.HANDLE
+    _k32p.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_wchar_p, ctypes.POINTER(wintypes.DWORD))
+    _k32p.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _k32p.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+
+    def procesos():
+        """Lista de (pid, ruta del programa, funcion que da su linea de ordenes)."""
+        n = 4096
+        while True:
+            pids = (wintypes.DWORD * n)()
+            usado = wintypes.DWORD()
+            if not _k32p.K32EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(usado)):
+                return []
+            if usado.value < ctypes.sizeof(pids):
+                break
+            n *= 2
+        lista = []
+        for pid in pids[:usado.value // 4]:
+            if not pid or pid == os.getpid():
+                continue
+            h = _k32p.OpenProcess(0x1000, False, pid)                       # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                continue
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                largo = wintypes.DWORD(1024)
+                if _k32p.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(largo)):
+                    lista.append((pid, buf.value))
+            finally:
+                _k32p.CloseHandle(h)
+        return lista
+
+    def linea_de(pid):
+        h = _k32p.OpenProcess(0x1000, False, pid)
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_string_buffer(65536)
+            if _ntdll.NtQueryInformationProcess(h, 60, buf, len(buf), ctypes.byref(wintypes.ULONG())) != 0:
+                return ""                                                    # 60 = ProcessCommandLineInformation
+            largo = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ushort))[0]
+            dir_txt = ctypes.cast(ctypes.addressof(buf) + (8 if ctypes.sizeof(ctypes.c_void_p) == 8 else 4),
+                                  ctypes.POINTER(ctypes.c_void_p))[0]
+            return ctypes.wstring_at(dir_txt, largo // 2) if dir_txt else ""
+        finally:
+            _k32p.CloseHandle(h)
+
+    def matar(pid):
+        h = _k32p.OpenProcess(0x0001, False, pid)                            # PROCESS_TERMINATE
+        if not h:
+            return False
+        try:
+            return bool(_k32p.TerminateProcess(h, 1))
+        finally:
+            _k32p.CloseHandle(h)
+
     def _abrir_portapapeles():
         ventana = user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, wintypes.HWND(-3), None, None, None)
         for _ in range(20):
@@ -1105,6 +1282,30 @@ else:
 
     def abrir_como_usuario(destino):
         print("  [prueba] abrir", destino)
+        return True
+
+    _sim_escribir = [False]
+
+    def se_puede_escribir():
+        return _sim_escribir[0]
+
+    _sim_ultron = {"on": True}
+
+    def lanzar_como_usuario(exe, args, carpeta):
+        print("  [prueba] lanzar", exe, args, carpeta)
+        _sim_ultron["on"] = True
+        return True
+
+    def procesos():
+        b = ultron_base()
+        return [(4242, os.path.join(b, "python", "pythonw.exe")), (4243, os.path.join(b, "ollama", "ollama.exe"))] if _sim_ultron["on"] else []
+
+    def linea_de(pid):
+        return ""
+
+    def matar(pid):
+        print("  [prueba] matar", pid)
+        _sim_ultron["on"] = False
         return True
 
     def leer_portapapeles():
@@ -1351,7 +1552,7 @@ def ejecutar(orden):
     global boton_mantenido
     seguir_escritorio()
     a = orden.get("a")
-    if a not in ("ping", "programas", "info", "estado_pc"):
+    if a not in ("ping", "programas", "info", "estado_pc", "ultron_estado"):
         ULTIMA_ACTIVIDAD[0] = time.time()
     if a == "mover":
         dx, dy = int(orden.get("dx", 0)), int(orden.get("dy", 0))
@@ -1359,6 +1560,8 @@ def ejecutar(orden):
             mover_relativo(dx, dy)
     elif a == "clic":
         _enviar(_raton(IZQ_ABAJO), _raton(IZQ_ARRIBA))
+        if orden.get("escribe"):
+            return {"ok": True, "mantenido": boton_mantenido, "escribe": se_puede_escribir(), "c": pos_cursor()}
     elif a == "doble":
         _enviar(_raton(IZQ_ABAJO), _raton(IZQ_ARRIBA), _raton(IZQ_ABAJO), _raton(IZQ_ARRIBA))
     elif a == "derecho":
@@ -1377,6 +1580,10 @@ def ejecutar(orden):
         clic = orden.get("clic")
         if clic in ("clic", "doble", "derecho"):
             ejecutar({"a": clic})
+            if clic == "clic" and orden.get("escribe"):
+                if not EN_WINDOWS:
+                    _sim_escribir[0] = float(orden.get("x", 1)) < 0.3
+                return {"ok": True, "mantenido": boton_mantenido, "escribe": se_puede_escribir(), "c": pos_cursor()}
     elif a == "seleccionar":
         # Arrastrar desde un punto hasta otro (sirve para seleccionar texto)
         x1, y1 = float(orden.get("x1", 0)), float(orden.get("y1", 0))
@@ -1454,6 +1661,12 @@ def ejecutar(orden):
         return abrir_destino(orden.get("destino"))
     elif a == "estado_pc":
         return estado_pc()
+    elif a == "ultron_estado":
+        return {"ok": True, "estado": ultron_estado()}
+    elif a == "ultron_apagar":
+        return ultron_apagar()
+    elif a == "ultron_encender":
+        return ultron_encender()
     elif a == "app_info":
         return {"ok": bool(_app["ruta"]), "v": _app["v"],
                 "tam": os.path.getsize(_app["ruta"]) if _app["ruta"] else 0}
@@ -1973,6 +2186,99 @@ def archivo_ultron():
     if not EN_WINDOWS:
         return os.path.join(os.environ.get("ULTRON_DATOS", ""), "datos", "enlace.json")
     return os.path.join(carpeta_usuario("perfil") or "", "AppData", "Local", "Ultron", "datos", "enlace.json")
+
+
+def ultron_base():
+    """Carpeta donde esta instalado Ultron."""
+    return os.path.dirname(os.path.dirname(archivo_ultron()))
+
+
+def _ultron_procesos():
+    """Procesos de Ultron: (pid, "app" | "modelo" | "navegador"). Por ruta completa, nunca solo por nombre."""
+    b = os.path.normcase(os.path.abspath(ultron_base())) + os.sep
+    app, modelo, nav = b + "python" + os.sep, b + "ollama" + os.sep, []
+    lista = []
+    for pid, ruta in procesos():
+        r = os.path.normcase(ruta)
+        if r.startswith(app):
+            lista.append((pid, "app"))
+        elif r.startswith(modelo):
+            lista.append((pid, "modelo"))
+        elif os.path.basename(r) in ("chrome.exe", "msedge.exe"):
+            nav.append(pid)
+    for pid in nav:                     # solo el navegador escondido de Ultron, no el que tu ves
+        if "\\ultron\\navegador-oculto" in linea_de(pid).lower():
+            lista.append((pid, "navegador"))
+    return lista
+
+
+def _ultron_contesta():
+    con = None
+    try:
+        with open(archivo_ultron(), encoding="utf-8") as f:
+            enlace = json.load(f)
+        con = http.client.HTTPConnection("127.0.0.1", int(enlace["puerto"]), timeout=2)
+        con.request("GET", "/", headers={"Authorization": "Bearer " + enlace["llave"]})
+        return con.getresponse().status < 500
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return False
+    finally:
+        if con:
+            con.close()
+
+
+def ultron_estado():
+    """"apagado", "encendido" o "colgado" (en marcha pero no contesta)."""
+    try:
+        if not any(t == "app" for _, t in _ultron_procesos()):
+            return "apagado"
+    except OSError:
+        return "apagado"
+    return "encendido" if _ultron_contesta() else "colgado"
+
+
+_ultron_cerrojo = threading.Lock()
+
+
+def ultron_apagar():
+    """Cierra Ultron a la fuerza (aunque este colgado) y deja dicho que no se abra solo al encender el PC."""
+    with _ultron_cerrojo:
+        try:
+            d = os.path.join(ultron_base(), "datos")
+            os.makedirs(d, exist_ok=True)
+            open(os.path.join(d, "apagado"), "a").close()
+        except OSError:
+            pass
+        quedan = []
+        for vuelta in range(3):
+            lista = _ultron_procesos()
+            if not lista:
+                return {"ok": True, "estado": "apagado"}
+            for tipo in ("app", "modelo", "navegador"):      # primero la app, luego el modelo, luego su navegador
+                for pid, t in lista:
+                    if t == tipo:
+                        matar(pid)
+            time.sleep(2)
+            quedan = _ultron_procesos()
+            if not quedan:
+                return {"ok": True, "estado": "apagado"}
+        return {"ok": False, "estado": "colgado", "error": "Quedan %d procesos de Ultron" % len(quedan)}
+
+
+def ultron_encender():
+    with _ultron_cerrojo:
+        b = ultron_base()
+        try:
+            os.remove(os.path.join(b, "datos", "apagado"))
+        except OSError:
+            pass
+        if any(t == "app" for _, t in _ultron_procesos()):
+            return {"ok": True, "estado": "encendido"}
+        exe = os.path.join(b, "python", "pythonw.exe")
+        if EN_WINDOWS and not os.path.isfile(exe):
+            return {"ok": False, "error": "Ultron no está instalado en este ordenador"}
+        ok = lanzar_como_usuario(exe, ["-m", "ultron"], os.path.join(b, "app"))
+        return {"ok": bool(ok), "estado": "arrancando" if ok else "apagado"}
 
 
 # ---------------------------------------------------------------------

@@ -143,6 +143,10 @@
   .hoja[hidden] { display: none; }
   .hojaCab { display: flex; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--bordeSuave); }
   .hojaCab h2 { flex: 1; margin: 0; font-size: 19px; font-weight: 600; }
+  #energiaUltron { width: auto !important; padding: 0 10px; gap: 6px; border-radius: 12px !important; font-size: 13px; color: var(--suave) !important; }
+  #energiaUltron.armado { color: #f87171 !important; box-shadow: inset 0 0 0 1.5px #f87171; }
+  #energiaUltron.apagado { color: var(--acento) !important; }
+  #energiaUltron.ocupado { opacity: .5; pointer-events: none; }
   .hojaCab button { width: 48px; height: 48px; border: 0; background: transparent; color: var(--texto); display: flex; align-items: center; justify-content: center; }
   .hojaCuerpo { flex: 1; overflow-y: auto; padding: 4px 14px 30px; }
   .hojaCuerpo h3 { margin: 22px 0 8px; font-size: 13px; color: var(--borde); text-transform: uppercase; letter-spacing: .06em; }
@@ -394,7 +398,7 @@ button.brilla, button.b:active { background-image: none !important; }
 </div>
 
 <div id="hojaUltron" class="hoja" hidden>
-  <div class="hojaCab"><h2></h2><button id="cerrarUltron" aria-label="Cerrar Ultron"></button></div>
+  <div class="hojaCab"><h2></h2><button id="energiaUltron" aria-label="Apagar Ultron"><span></span></button><button id="cerrarUltron" aria-label="Cerrar Ultron"></button></div>
   <div id="cajaUltron"></div>
 </div>
 
@@ -549,7 +553,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 32;
+const VERSION_PAGINA = 33;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -562,7 +566,7 @@ const estado = $("estado");
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
   recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
-  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false, letra: 0 };
+  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false, letra: 0, tecladoSolo: true };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -1339,7 +1343,8 @@ panel.addEventListener("touchend", (e) => {
   const corto = Date.now() - toque.t0 < 250 && toque.movido < 12;
   if (corto && AJ.tocarClic && !mantenido) {
     clicConSonido(); iluminar($("touchpad"));
-    orden({ a: toque.maxDedos >= 2 ? "derecho" : "clic" });
+    if (toque.maxDedos >= 2) orden({ a: "derecho" });
+    else orden({ a: "clic", escribe: AJ.tecladoSolo ? 1 : 0 }).then(tecladoSiEscribe);
   }
   toque = null;
 }, { passive: false });
@@ -1896,8 +1901,35 @@ function clicImagen(cx, cy, tipo) {
   p.style.top = (e.clientY - visor.getBoundingClientRect().top + visor.scrollTop) + "px";
   visor.appendChild(p); setTimeout(() => p.remove(), 700);
   if (srv) { sinConfirmar = []; srv.x = x * srv.sw; srv.y = y * srv.sh; pintarCursor(); }
-  orden({ a: "ir", x, y, clic: tipo }).then((r) => { if (r && r.c) posServidor(r.c); });
+  orden({ a: "ir", x, y, clic: tipo, escribe: AJ.tecladoSolo && tipo === "clic" ? 1 : 0 })
+    .then((r) => { if (r && r.c) posServidor(r.c); tecladoSiEscribe(r); });
 }
+
+// ---- Teclado solo: si el clic cae donde se puede escribir en el PC, se abre el teclado del móvil ----
+let tecladoVolverA = null;
+function tecladoSiEscribe(r) {
+  if (!r || !r.escribe || !AJ.tecladoSolo || document.activeElement === caja) return;
+  if (!$("hojaUltron").hidden) return;
+  if (vistaActual !== "teclado") {
+    tecladoVolverA = vistaActual;
+    document.querySelector('.pestana[data-v="teclado"]').click();
+  }
+  caja.focus({ preventScroll: true });
+  if (APPX && APPX.abrirTeclado) APPX.abrirTeclado();      // por si el móvil no lo abre con solo enfocar
+}
+function volverDelTeclado() {                // al cerrar el teclado, vuelves a donde estabas
+  const v = tecladoVolverA; tecladoVolverA = null;
+  if (v && vistaActual === "teclado") document.querySelector('.pestana[data-v="' + v + '"]').click();
+}
+caja.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== caja) volverDelTeclado(); }, 250));
+if (window.visualViewport) {                 // en Android, cerrar el teclado con "atrás" no siempre quita el foco
+  let alto = visualViewport.height;
+  visualViewport.addEventListener("resize", () => {
+    if (visualViewport.height > alto + 120 && tecladoVolverA && document.activeElement === caja) caja.blur();
+    alto = visualViewport.height;
+  });
+}
+document.querySelectorAll(".pestana").forEach((p) => p.addEventListener("click", (e) => { if (e.isTrusted) tecladoVolverA = null; }));
 
 function toast(t) {
   let el = $("aviso");
@@ -2068,6 +2100,7 @@ function construirAjustes() {
   titulo(c, "Ratón");
   opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
   opcionSeg(c, "Tocar el cuadro hace clic", SI_NO, "tocarClic");
+  opcionSeg(c, "Abrir el teclado al tocar donde se escribe", SI_NO, "tecladoSolo");
   opcionSeg(c, "Botones Izq. y Dcho.", VER, "botonesClic");
   opcionSeg(c, "Dirección al desplazar", [[false, "Normal"], [true, "Invertida"]], "invertir");
   opcionSeg(c, "Últimos programas", VER, "recientes");
@@ -2296,8 +2329,54 @@ let ultronVentana = null, dictandoUltron = false;
 $("abrirUltron").onclick = () => {
   vibrar();
   if (via === "bt") return toast("Ultron necesita que el móvil esté en el Wi-Fi de casa");
+  pintarEnergiaUltron("");
+  cargarUltron(); $("hojaUltron").hidden = false;
+  mirarUltron();
+};
+// Botón de encendido de Ultron: lo apaga del todo aunque esté colgado (lo hace el mando, no Ultron)
+const eu = $("energiaUltron");
+let euEstado = "", euArmado = null;
+function pintarEnergiaUltron(est, txt) {
+  euEstado = est;
+  eu.className = est === "apagado" ? "apagado" : est === "ocupado" ? "ocupado" : "";
+  eu.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg><span></span>';
+  eu.querySelector("span").textContent = txt != null ? txt : est === "apagado" ? "Encender" : est === "colgado" ? "No responde" : est === "encendido" ? "Apagar" : "";
+  eu.setAttribute("aria-label", est === "apagado" ? "Encender Ultron" : "Apagar Ultron");
+}
+async function mirarUltron() {
+  const r = await orden({ a: "ultron_estado" });
+  if (r && r.estado) pintarEnergiaUltron(r.estado); else pintarEnergiaUltron("");
+  return r && r.estado;
+}
+function cargarUltron() {
   const f = document.createElement("iframe"); f.title = "Ultron"; f.src = base + "/ultron/#k=" + encodeURIComponent(clave);
-  $("cajaUltron").replaceChildren(f); ultronVentana = f.contentWindow; $("hojaUltron").hidden = false;
+  $("cajaUltron").replaceChildren(f); ultronVentana = f.contentWindow;
+}
+eu.onclick = async () => {
+  vibrar();
+  if (euEstado === "apagado") {
+    pintarEnergiaUltron("ocupado", "Encendiendo…");
+    const r = await orden({ a: "ultron_encender" });
+    if (!r || !r.ok) { toast((r && r.error) || "No se pudo encender Ultron"); return mirarUltron(); }
+    for (let i = 0; i < 20; i++) {                     // tarda unos segundos en estar listo
+      await new Promise((ok) => setTimeout(ok, 1000));
+      if ($("hojaUltron").hidden) return;
+      if ((await mirarUltron()) === "encendido") { pintarEnergiaUltron("ocupado", "Encendiendo…"); break; }
+      pintarEnergiaUltron("ocupado", "Encendiendo…");
+    }
+    cargarUltron(); return mirarUltron();
+  }
+  if (!euArmado) {                                     // tocar dos veces, como Apagar el PC
+    eu.classList.add("armado"); eu.querySelector("span").textContent = "¿Apagar?";
+    euArmado = setTimeout(() => { euArmado = null; eu.classList.remove("armado"); pintarEnergiaUltron(euEstado); }, 4000);
+    return;
+  }
+  clearTimeout(euArmado); euArmado = null;
+  pintarEnergiaUltron("ocupado", "Apagando…");
+  ultronVentana = null; $("cajaUltron").replaceChildren();
+  const r = await orden({ a: "ultron_apagar" });
+  toast(r && r.ok ? "Ultron apagado" : (r && r.error) || "No se pudo apagar Ultron");
+  mirarUltron();
 };
 $("cerrarUltron").onclick = () => { vibrar(); $("hojaUltron").hidden = true; $("cajaUltron").replaceChildren(); ultronVentana = null; dictandoUltron = false; };
 const dictadoTeclado = window.__dictado;
