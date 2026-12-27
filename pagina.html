@@ -39,6 +39,10 @@
     padding: 8px 14px; border-radius: 10px; font-size: 15px; opacity: 0; transition: opacity .25s; pointer-events: none; z-index: 9; max-width: 90%; text-align: center; }
   #estado { font-size: 11px; text-align: center; color: var(--suave); height: 14px; }
   #estado.mal { color: #f87171; }
+  #estado .senal svg { width: 12px; height: 9px; margin-left: 6px; vertical-align: -1px; overflow: visible; }
+  #estado .senal rect { fill: var(--suave); opacity: .3; transition: opacity .3s, fill .3s; }
+  #estado .senal.n1 rect:nth-child(1), #estado .senal.n2 rect:nth-child(-n+2), #estado .senal.n3 rect {
+    fill: var(--acento); opacity: 1; filter: drop-shadow(0 0 2px var(--acento)); }
 
   /* ---- Controles abajo ---- */
   header { display: flex; margin: 4px 8px 8px; padding: 3px; background: var(--sup); border-radius: 11px; border: 1px solid var(--borde); box-shadow: var(--brillo); }
@@ -545,7 +549,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 31;
+const VERSION_PAGINA = 32;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -659,7 +663,14 @@ function onda(b, e) {
 function ponerConectado() {
   estado.textContent = "● Conectado" + (pcActual ? " a " + pcActual.nombre : "") + (via === "bt" ? " · Bluetooth" : " · Wi-Fi");
   estado.className = "";
+  // Rayitas de señal (como las del Wi-Fi de Windows): cuánto tarda el PC en contestar
+  const n = !latencia || latencia < 60 ? 3 : latencia < 150 ? 2 : 1;
+  const b = document.createElement("span"); b.className = "senal n" + n;
+  b.title = latencia ? Math.round(latencia) + " ms" : "";
+  b.innerHTML = '<svg viewBox="0 0 14 10" aria-hidden="true"><rect x="0" y="6" width="3" height="4" rx="1"/><rect x="5" y="3" width="3" height="7" rx="1"/><rect x="10" y="0" width="3" height="10" rx="1"/></svg>';
+  estado.appendChild(b);
 }
+let latencia = 0;                      // ms que tarda el PC en contestar (con el ping de cada 5 s, sin gastar más)
 // ---- Bluetooth: la app de Android hace de puente (AndroidBT); la página habla con él con mensajes ----
 const BTN = window.AndroidBT || null;
 let via = "ip";                       // "ip" (Wi-Fi o Internet) o "bt" (Bluetooth)
@@ -2486,7 +2497,14 @@ mostrarInicio();
 }
 
 // Comprobar la conexión de vez en cuando
-setInterval(() => { if (clave && !document.hidden) orden({ a: "ping" }); }, 5000);
+setInterval(async () => {
+  if (!clave || document.hidden) return;
+  const t = performance.now(), r = await orden({ a: "ping" });
+  if (!r) return;
+  const ms = performance.now() - t;
+  latencia = latencia ? latencia * 0.6 + ms * 0.4 : ms;   // suavizado para que no baile
+  if (!estado.className) ponerConectado();
+}, 5000);
 </script>
 </body>
 </html>
