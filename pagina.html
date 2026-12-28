@@ -314,6 +314,14 @@ button.brilla, button.b:active { background-image: none !important; }
     background: radial-gradient(circle, var(--acento) 0%, color-mix(in srgb, var(--acento) 40%, transparent) 35%, transparent 70%);
     animation: onda .6s ease-out forwards; }
   @keyframes onda { to { transform: scale(1); opacity: 0; } }
+  /* Marca del clic en el touchpad: un aro neón donde has tocado (dos aros = clic derecho) */
+  #panel { position: relative; overflow: hidden; }
+  i.marcaClic { position: absolute; width: 64px; height: 64px; margin: -32px 0 0 -32px; border-radius: 50%; pointer-events: none;
+    border: 2px solid var(--acento); box-shadow: 0 0 12px var(--acento), inset 0 0 10px var(--acento);
+    transform: scale(.25); opacity: .95; animation: marcaClic .45s ease-out forwards; }
+  i.marcaClic.dos { animation-delay: .09s; opacity: 0; animation-name: marcaClic2; }
+  @keyframes marcaClic { to { transform: scale(1); opacity: 0; } }
+  @keyframes marcaClic2 { 0% { opacity: .95; } to { transform: scale(1.35); opacity: 0; } }
   /* Mientras carga la pantalla del PC: el logo late con el color neón */
   #visor .aviso::before { content: ""; display: block; width: 86px; height: 86px; margin: 0 auto 14px;
     background: var(--acento); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none' stroke='black' stroke-width='26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cdefs%3E%3Cmask id='m'%3E%3Crect width='512' height='512' fill='white'/%3E%3Crect x='82' y='215' width='118' height='200' rx='26' fill='black' stroke='black' stroke-width='40'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url%28%23m%29'%3E%3Crect x='150' y='120' width='270' height='180' rx='26'/%3E%3Cpath d='M285 300v50M235 360h100'/%3E%3Cpath d='M250 175a40 40 0 0 1 40 40'/%3E%3Cpath d='M250 140a75 75 0 0 1 75 75'/%3E%3Ccircle cx='252' cy='213' r='12' fill='black'/%3E%3C/g%3E%3Crect x='82' y='215' width='118' height='200' rx='26'/%3E%3Cpath d='M122 385h38'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512' fill='none' stroke='black' stroke-width='26' stroke-linecap='round' stroke-linejoin='round'%3E%3Cdefs%3E%3Cmask id='m'%3E%3Crect width='512' height='512' fill='white'/%3E%3Crect x='82' y='215' width='118' height='200' rx='26' fill='black' stroke='black' stroke-width='40'/%3E%3C/mask%3E%3C/defs%3E%3Cg mask='url%28%23m%29'%3E%3Crect x='150' y='120' width='270' height='180' rx='26'/%3E%3Cpath d='M285 300v50M235 360h100'/%3E%3Cpath d='M250 175a40 40 0 0 1 40 40'/%3E%3Cpath d='M250 140a75 75 0 0 1 75 75'/%3E%3Ccircle cx='252' cy='213' r='12' fill='black'/%3E%3C/g%3E%3Crect x='82' y='215' width='118' height='200' rx='26'/%3E%3Cpath d='M122 385h38'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -553,7 +561,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 34;
+const VERSION_PAGINA = 35;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -650,6 +658,14 @@ document.addEventListener("pointerdown", (e) => {
   if (b && !b.closest(".colores") && !b.disabled) { iluminar(b); onda(b, e); }
 }, true);
 // Onda de luz neón que sale desde donde tocas el botón
+function marcarClic(x, y, derecho) {
+  const r = panel.getBoundingClientRect();
+  for (let i = 0; i < (derecho ? 2 : 1); i++) {
+    const m = document.createElement("i"); m.className = "marcaClic" + (i ? " dos" : "");
+    m.style.left = (x - r.left) + "px"; m.style.top = (y - r.top) + "px";
+    panel.appendChild(m); setTimeout(() => m.remove(), 700);
+  }
+}
 function onda(b, e) {
   if (b.closest("#botones")) return;               // Izq./Dcho. ya tienen su brillo de clic
   const r = b.getBoundingClientRect();
@@ -1343,7 +1359,7 @@ panel.addEventListener("touchend", (e) => {
   }
   const corto = Date.now() - toque.t0 < 250 && toque.movido < 12;
   if (corto && AJ.tocarClic && !mantenido) {
-    clicConSonido(); iluminar($("touchpad"));
+    clicConSonido(); iluminar($("touchpad")); marcarClic(toque.x, toque.y, toque.maxDedos >= 2);
     if (toque.maxDedos >= 2) orden({ a: "derecho" });
     else orden({ a: "clic", escribe: AJ.tecladoSolo ? 1 : 0 }).then(tecladoSiEscribe);
   }
