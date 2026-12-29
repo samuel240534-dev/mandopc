@@ -561,7 +561,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 35;
+const VERSION_PAGINA = 36;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -574,7 +574,7 @@ const estado = $("estado");
 // ---- Ajustes (se guardan en el móvil) ----
 const AJ_DEF = { neon: "#9d5cff", brillo: 1, grande: false, vel: 3, tocarClic: true, botonesClic: true, invertir: false,
   recientes: true, sonido: true, volumen: 1, vibrar: true, alto: 45, calidad: 1, orden: {}, ocultos: [],
-  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false, letra: 0, tecladoSolo: true };
+  lupa: false, lupaZoom: 3, lupaTam: 80, alMomento: false, letra: 0, tecladoSolo: true, autoConectar: true };
 let AJ;
 try { AJ = Object.assign({}, AJ_DEF, JSON.parse(localStorage.getItem("ajustes") || "{}")); }
 catch (e) { AJ = Object.assign({}, AJ_DEF); }
@@ -2124,6 +2124,7 @@ function construirAjustes() {
   opcionSeg(c, "Brillo del neón", [[0, "Nada"], [1, "Suave"], [2, "Fuerte"]], "brillo");
   opcionSeg(c, "Tamaño de los botones", [[false, "Normales"], [true, "Grandes"]], "grande");
   opcionSeg(c, "Tamaño de la letra", [[0, "Normal"], [1, "Grande"], [2, "Muy grande"]], "letra");
+  opcionSeg(c, "Conectar solo al abrir la app", SI_NO, "autoConectar");
 
   titulo(c, "Ratón");
   opcionSeg(c, "Sensibilidad", [1, 2, 3, 4, 5, 6, 7, 8].map((n) => [n, String(n)]), "vel", (v) => { vel = v; pintarVel(); });
@@ -2502,6 +2503,7 @@ function anadirEncontrado(f) {
   conectarA(pc);                           // sin clave, la propia conexión te la pide
   if (pc.clave) orden({ a: "recibida" });  // el PC deja de dar la clave a otros móviles
 }
+let autoPendiente = null;
 async function comprobar(pc) {
   if (!pc.host) { if (ESTADO_PC[pc.id] !== "bt") { ESTADO_PC[pc.id] = "bt"; pintarInicio(); } return; }
   const ctl = new AbortController(), g = gen;
@@ -2522,6 +2524,10 @@ async function comprobar(pc) {
   clearTimeout(tope);
   if (g !== gen) return;
   if (ESTADO_PC[pc.id] !== est) { ESTADO_PC[pc.id] = est; pintarInicio(); }
+  if (est === "si" && autoPendiente === pc.id) {             // al abrir la app: entrar solo en tu ordenador
+    autoPendiente = null;
+    if (document.body.classList.contains("enInicio") && !pcActual) conectarA(pc);
+  }
 }
 function comprobarTodos() { if (!document.hidden) PCS.forEach(comprobar); }
 
@@ -2601,6 +2607,12 @@ mostrarInicio();
   const volver = localStorage.getItem("volverA"); localStorage.removeItem("volverA");
   const pc = volver && PCS.find((p) => String(p.id) === volver);
   if (pc) conectarA(pc);
+  // Con un solo ordenador, al abrir la app se conecta solo en cuanto lo ve encendido (sin tocar nada)
+  else if (AJ.autoConectar && PCS.length === 1 && PCS[0].host) {
+    autoPendiente = PCS[0].id;
+    setTimeout(() => { autoPendiente = null; }, 6000);       // si tarda más, lo eliges tú
+    ["pointerdown", "keydown"].forEach((ev) => addEventListener(ev, () => { autoPendiente = null; }, { once: true }));
+  }
 }
 
 // Comprobar la conexión de vez en cuando
