@@ -129,7 +129,9 @@
   .sensib { display: flex; align-items: center; gap: 8px; }
   .sensib button.ico { width: 64px; min-height: 52px; }
   #velPuntos { flex: 1; display: flex; justify-content: center; gap: 8px; }
-  #velPuntos i { width: 12px; height: 12px; border-radius: 50%; background: var(--sup2); }
+  #velPuntos i { width: 12px; height: 12px; border-radius: 50%; background: var(--sup2); position: relative; cursor: pointer; transition: transform .15s; }
+  #velPuntos i::after { content: ""; position: absolute; inset: -14px -5px; }   /* zona de toque más grande que el punto */
+  #velPuntos i:active { transform: scale(1.4); }
   #velPuntos i.si { background: var(--borde); box-shadow: var(--brillo); }
   h3 { margin: 10px 0 2px; font-size: 12px; color: var(--suave); font-weight: 500; }
   #pedirClave { display: none; flex-direction: column; gap: 12px; padding: 24px; font-size: 16px; }
@@ -563,7 +565,7 @@ const GRUPOS = [
 
 // ---------------------------------------------------------------------
 // Versión de esta pantalla. Súbela en cada cambio (igual que version.txt del PC).
-const VERSION_PAGINA = 37;
+const VERSION_PAGINA = 39;
 let clave = "", base = "", pcActual = null, gen = 0;   // ordenador al que estás conectado
 const desdeUrl = decodeURIComponent(location.hash.slice(1)).trim();
 if (desdeUrl) history.replaceState(null, "", location.pathname);
@@ -822,6 +824,7 @@ document.querySelectorAll(".pestana").forEach((p) => {
 document.querySelectorAll("[data-a]").forEach((b) => b.onclick = () => { vibrar(); orden({ a: b.dataset.a }); });
 
 const svg = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICONO[k] + "</svg>";
+const REPITE = ["volmas", "volmenos", "arriba", "abajo", "izquierda", "derecha", "borrar"];
 function botonIcono(icono, texto, accion) {
   const b = document.createElement("button");
   b.className = "b ico";
@@ -829,8 +832,21 @@ function botonIcono(icono, texto, accion) {
   b.innerHTML = svg(icono) + "<span></span>";
   b.querySelector("span").textContent = texto;
   b.setAttribute("aria-label", texto);
-  let armado = null;
+  let armado = null, repetido = false;
+  // Mantener pulsado repite (subir/bajar volumen, flechas, borrar): sin tocar muchas veces
+  if (REPITE.includes(accion)) {
+    let t = null;
+    const parar = () => { clearTimeout(t); t = null; };
+    b.addEventListener("pointerdown", () => {
+      repetido = false; parar();
+      const otra = (ms) => { t = setTimeout(() => { repetido = true; vibrarMs(6); orden({ a: "teclas", t: accion.split("+") }); otra(110); }, ms); };
+      otra(450);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, parar));
+    b.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
   b.onclick = async () => {
+    if (repetido) { repetido = false; contarUso(accion); return; }   // ya se mandó mientras lo mantenías
     vibrar();
     contarUso(accion);
     if (accion === "zoom+") return ponerZoom(zoom + 0.5);
@@ -1150,7 +1166,12 @@ const VEL_MAX = 8;                         // sensibilidad del ratón: de 1 a 8 
 let vel = AJ.vel;
 function pintarVel() {
   $("velPuntos").innerHTML = "";
-  for (let i = 1; i <= VEL_MAX; i++) { const d = document.createElement("i"); if (i <= vel) d.className = "si"; $("velPuntos").appendChild(d); }
+  for (let i = 1; i <= VEL_MAX; i++) {
+    const d = document.createElement("i"); if (i <= vel) d.className = "si";
+    d.setAttribute("role", "button"); d.setAttribute("aria-label", "Sensibilidad " + i);
+    d.onclick = () => { vibrar(); vel = AJ.vel = i; guardarAJ(); pintarVel(); toast("Sensibilidad " + i); };   // un toque en el punto = esa sensibilidad
+    $("velPuntos").appendChild(d);
+  }
 }
 $("velMenos").innerHTML = svg("menos"); $("velMas").innerHTML = svg("mas");
 $("velMenos").onclick = () => { vibrar(); vel = AJ.vel = Math.max(1, vel - 1); guardarAJ(); pintarVel(); };
